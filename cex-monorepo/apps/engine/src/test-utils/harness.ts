@@ -1,7 +1,7 @@
 import { toScaled } from '@cex/money';
 import type { Command, CommandType, Event } from '@cex/types';
 import type { Book } from '../book/index.js';
-import { createState, processCommand, type CreateStateOptions, type EngineState } from '../engine/index.js';
+import { createState, processCommand, StubBalanceManager, type CreateStateOptions, type EngineState } from '../engine/index.js';
 
 export const SYMBOL = 'SOL_USDT';
 export type Payload = Record<string, string | boolean>;
@@ -29,7 +29,7 @@ export class Harness {
   private counter = 0;
 
   constructor(options: CreateStateOptions = {}, configure = true) {
-    this.state = createState(options);
+    this.state = createState({ balances: new StubBalanceManager(), ...options });
     if (configure) this.configure();
   }
 

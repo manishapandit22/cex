@@ -1,5 +1,7 @@
 import { MarketStatus, type Command, type Event } from '@cex/types';
 import { checkBook } from './assert.js';
+import { checkInvariants } from './invariants.js';
+import { completeWithdrawal, deposit, rejectWithdrawal, requestWithdrawal } from './balance-commands.js';
 import { cancelOrder } from './cancel-order.js';
 import type { Draft } from './events.js';
 import { configureMarket, setMarketStatus } from './market-admin.js';
@@ -24,7 +26,10 @@ function route(state: EngineState, command: Command, ctx: ProcessContext): Draft
     case 'MARKET_CONFIG': return configureMarket(state, command);
     case 'HALT_MARKET': return setMarketStatus(state, command, MarketStatus.HALTED);
     case 'RESUME_MARKET': return setMarketStatus(state, command, MarketStatus.ACTIVE);
-    // DEPOSIT and WITHDRAW_* arrive with the balance manager in Phase 7.
+    case 'DEPOSIT': return deposit(state, command);
+    case 'WITHDRAW_REQUEST': return requestWithdrawal(state, command);
+    case 'WITHDRAW_COMPLETE': return completeWithdrawal(state, command);
+    case 'WITHDRAW_REJECT': return rejectWithdrawal(state, command);
     default: return [];
   }
 }
@@ -58,6 +63,7 @@ export function processCommand(state: EngineState, command: Command, ctx: Proces
     const symbol = marketSymbol(command.payload);
     const market = symbol === undefined ? undefined : state.markets.get(symbol);
     if (market) checkBook(market.book, market.config.symbol);
+    checkInvariants(state);
   }
   return { events, replayed: false };
 }

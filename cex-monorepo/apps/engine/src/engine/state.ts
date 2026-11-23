@@ -1,6 +1,7 @@
 import type { Event } from '@cex/types';
 import { Book } from '../book/index.js';
-import { StubBalanceManager, type BalanceManager } from './balances.js';
+import type { BalanceManager } from './balances.js';
+import { Ledger } from './ledger.js';
 import type { MarketConfigState } from './types.js';
 
 export interface EngineMarket {
@@ -31,7 +32,7 @@ export function createState(options: CreateStateOptions = {}): EngineState {
     markets: new Map(),
     idempotency: new Map(),
     seq: 0n,
-    balances: options.balances ?? new StubBalanceManager(),
+    balances: options.balances ?? new Ledger(),
     assertInvariants: options.assertInvariants ?? false,
   };
 }

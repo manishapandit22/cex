@@ -17,6 +17,16 @@ function runOnce(commands: Command[]): { rate: number; events: number } {
   const state = createState();
   processCommand(state, CONFIG, { engineSeq: 1n, now: 0 });
   let seq = state.seq + 1n;
+  // Fund every user so orders are accepted and the real ledger does its work.
+  for (let u = 0; u < 50; u += 1) {
+    for (const asset of ['SOL', 'USDT']) {
+      const funding: Command = {
+        commandId: `fund-${u}-${asset}`, type: 'DEPOSIT', userId: `u${u}`, ts: 0,
+        payload: { asset, amount: (10n ** 9n * SCALE).toString() },
+      };
+      seq += BigInt(processCommand(state, funding, { engineSeq: seq, now: 0 }).events.length);
+    }
+  }
   let events = 0;
   const start = performance.now();
   for (const command of commands) {

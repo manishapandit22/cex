@@ -1,6 +1,6 @@
 import { RejectCode, type Command } from '@cex/types';
 import { remainingQuantity } from '../book/index.js';
-import { depthDelta, draft, str, type Draft } from './events.js';
+import { balanceDrafts, depthDelta, draft, str, type Draft } from './events.js';
 import { marketSymbol, orderIdOf } from './payload.js';
 import type { EngineState } from './state.js';
 
@@ -24,6 +24,7 @@ export function cancelOrder(state: EngineState, command: Command): Draft[] {
       orderId: order.orderId, userId: order.userId, market: order.market, reason: 'USER',
       filledQuantity: str(order.filled), remainingQuantity: str(remainingQuantity(order)),
     }),
+    ...balanceDrafts(state.balances),
     depthDelta(market.book, order.market, order.side, order.price),
   ];
 }

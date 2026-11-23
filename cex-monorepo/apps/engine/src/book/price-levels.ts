@@ -10,7 +10,7 @@ import type { EngineOrder, PriceLevel } from './types.js';
 export class SortedPriceLevels {
   private readonly levels: PriceLevel[] = [];
 
-  constructor(readonly side: Side) {}
+  constructor(readonly side: Side) { }
 
   get size(): number { return this.levels.length; }
 

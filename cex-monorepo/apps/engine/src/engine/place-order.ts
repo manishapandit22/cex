@@ -1,7 +1,7 @@
 import { OrderType, RejectCode, Side, type Command } from '@cex/types';
 import { lockForBuyLimit } from '@cex/money';
 import { remainingQuantity, type EngineOrder } from '../book/index.js';
-import { depthDelta, draft, str, type Draft } from './events.js';
+import { balanceDrafts, depthDelta, draft, str, type Draft } from './events.js';
 import { crosses, matchTaker, type Fill, type StopReason, type Taker } from './match.js';
 import { parsePlaceOrder } from './payload.js';
 import type { EngineMarket, EngineState } from './state.js';
@@ -107,10 +107,14 @@ export function placeOrder(state: EngineState, command: Command, ctx: ProcessCon
       filledQuantity: str(fill.makerFilled), remainingQuantity: str(fill.makerRemaining),
     }));
     state.balances.settleTrade({
-      market: input.market, price: fill.price, quantity: fill.quantity, quoteAmount: fill.quoteAmount,
+      market: input.market, baseAsset: config.baseAsset, quoteAsset: config.quoteAsset,
+      price: fill.price, quantity: fill.quantity, quoteAmount: fill.quoteAmount,
       makerOrderId: fill.makerOrderId, takerOrderId: input.orderId,
       makerUserId: fill.makerUserId, takerUserId: input.userId, takerSide: input.side,
+      makerFeeBps: config.makerFeeBps, takerFeeBps: config.takerFeeBps, takerLimitPrice: limitPrice,
     });
+    // A maker that is completely filled has nothing left to reserve; return any rounding dust.
+    if (fill.makerRemaining === 0n) state.balances.releaseLock(fill.makerOrderId);
     touchedMakerPrices.add(fill.price);
   };
 
@@ -118,12 +122,10 @@ export function placeOrder(state: EngineState, command: Command, ctx: ProcessCon
   const stop: StopReason = matchTaker(book, taker, config.lotSize, onFill);
 
   if (stop === 'SELF_TRADE') {
-    state.balances.releaseLock(input.orderId);
     drafts.push(cancelled(input, taker, 'SELF_TRADE'));
   } else if (isLimit && taker.remaining === 0n) {
     drafts.push(filledUpdate(input, taker));
   } else if (isLimit && input.ioc) {
-    state.balances.releaseLock(input.orderId);
     drafts.push(cancelled(input, taker, 'IOC'));
   } else if (isLimit) {
     const resting: EngineOrder = {
@@ -142,9 +144,12 @@ export function placeOrder(state: EngineState, command: Command, ctx: ProcessCon
     // A market order is done once it has spent what it could (buy) or sold everything (sell).
     drafts.push(filledUpdate(input, taker));
   } else {
-    state.balances.releaseLock(input.orderId);
     drafts.push(cancelled(input, taker, 'MARKET_REMAINDER'));
   }
+
+  // Everything that is not resting in the book is finished, so whatever it still holds goes back to the user.
+  if (restedPrice === null) state.balances.releaseLock(input.orderId);
+  drafts.push(...balanceDrafts(state.balances));
 
   for (const price of touchedMakerPrices) drafts.push(depthDelta(book, input.market, oppositeSide, price));
   if (restedPrice !== null) drafts.push(depthDelta(book, input.market, input.side, restedPrice));
