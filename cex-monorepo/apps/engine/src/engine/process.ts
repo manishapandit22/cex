@@ -43,7 +43,7 @@ export function processCommand(state: EngineState, command: Command, ctx: Proces
   const keys = idempotencyKeys(command);
   const prior = recall(state, keys);
   if (prior) {
-    remember(state, keys, prior);
+    remember(state, keys, prior, ctx.now);
     return { events: prior, replayed: true };
   }
   if (ctx.engineSeq <= state.seq) throw new Error(`engineSeq ${ctx.engineSeq} is not after the last processed ${state.seq}.`);
@@ -57,7 +57,7 @@ export function processCommand(state: EngineState, command: Command, ctx: Proces
     data: entry.data,
   }));
   if (events.length > 0) state.seq = ctx.engineSeq + BigInt(events.length) - 1n;
-  remember(state, keys, events);
+  remember(state, keys, events, ctx.now);
 
   if (state.assertInvariants) {
     const symbol = marketSymbol(command.payload);

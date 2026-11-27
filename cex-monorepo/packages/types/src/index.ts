@@ -11,3 +11,22 @@ export interface MarketConfig { symbol: string; baseAsset: string; quoteAsset: s
 export interface PlaceOrderRequest { market: string; side: Side; type: OrderType; price?: string; quantity?: string; quoteQuantity?: string; clientOrderId?: string; postOnly?: boolean; ioc?: boolean; }
 export interface OrderResponse { orderId: string; status: OrderStatus; filledQuantity: string; rejectCode?: RejectCode; }
 export interface ApiErrorResponse { code: string; message: string; requestId: string; }
+
+/** Redis stream and consumer-group names (Section 4.7). The only place these strings appear. */
+export const STREAM = { COMMANDS: 'engine.commands', REPLIES: 'engine.replies', EVENTS: 'engine.events', DEAD: 'engine.events.dead' } as const;
+export const GROUP = { ENGINE: 'engine', DBW: 'dbw', MD: 'md' } as const;
+/** Every stream entry written by the engine or gateway carries its JSON body in this one field. */
+export const STREAM_FIELD = 'data';
+
+/** One entry on engine.replies per command: written by the engine runner, read by the gateway's EngineClient. */
+export interface EngineReply {
+  commandId: string;
+  /** engineSeq of the command's last event, or the last processed seq when it produced none. */
+  engineSeq: string;
+  status: 'OK' | 'REJECTED';
+  code?: string;
+  /** PLACE_ORDER and CANCEL_ORDER. */
+  order?: OrderResponse;
+  /** DEPOSIT and WITHDRAW_*. */
+  balance?: { asset: string; available: string; locked: string };
+}
