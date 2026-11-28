@@ -30,3 +30,37 @@ export interface EngineReply {
   /** DEPOSIT and WITHDRAW_*. */
   balance?: { asset: string; available: string; locked: string };
 }
+
+/** Redis keys and pub/sub channels (Section 4.7) other than the streams. */
+export const KEY = {
+  depth: (market: string): string => `depth:${market}`,
+  ticker: (market: string): string => `ticker:${market}`,
+  /** Market-data's own resume point (state plus the stream id it covers). */
+  mdCheckpoint: 'md:checkpoint',
+} as const;
+export const CHAN = {
+  depth: (market: string): string => `md:depth:${market}`,
+  trade: (market: string): string => `md:trade:${market}`,
+  ticker: (market: string): string => `md:ticker:${market}`,
+  kline: (interval: string, market: string): string => `md:kline:${interval}:${market}`,
+  user: (userId: string): string => `user:${userId}`,
+} as const;
+
+/** Candle intervals and their length in milliseconds. */
+export const KLINE_INTERVALS = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '1d': 86_400_000 } as const;
+export type KlineInterval = keyof typeof KLINE_INTERVALS;
+
+/** JSON stored at depth:{market}. `seq` is the sequence of the last depthUpdate frame it includes. */
+export interface DepthSnapshot { market: string; seq: number; bids: [string, string][]; asks: [string, string][]; }
+/** JSON stored at ticker:{market}. Amounts are scaled integers as decimal strings; volume is in the base asset. */
+export interface TickerSnapshot { market: string; last: string; open24h: string; high24h: string; low24h: string; volume24h: string; ts: number; }
+
+/** Frames published on md:* and user:* channels; ws-server forwards them verbatim (Section 6.2). A level quantity of "0" removes it. */
+export interface DepthUpdateFrame { e: 'depthUpdate'; seq: number; s: string; b: [string, string][]; a: [string, string][]; }
+/** `m` is true when the buyer was the maker, i.e. the taker sold. */
+export interface TradeFrame { e: 'trade'; s: string; p: string; q: string; t: number; m: boolean; }
+export interface TickerFrame extends TickerSnapshot { e: 'ticker'; }
+/** A candle, in progress (`x` false) or closed (`x` true). `t` is the open time of the candle. */
+export interface KlineFrame { e: 'kline'; s: string; i: KlineInterval; t: number; o: string; h: string; l: string; c: string; v: string; x: boolean; }
+export interface OrderUpdateFrame { e: 'orderUpdate'; orderId: string; market: string; status: string; filledQuantity: string; reason?: string; }
+export interface BalanceUpdateFrame { e: 'balanceUpdate'; asset: string; available: string; locked: string; }

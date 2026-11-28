@@ -1,13 +1,12 @@
 import type { Command, Event } from '@cex/types';
-// Test-only: real engine output is the only trustworthy source of events for the projection.
-import { createState, Ledger, processCommand } from '../../../engine/src/engine/index.js';
-import { amt, createRng, SYMBOL } from '../../../engine/src/test-utils/harness.js';
+import { createState, Ledger, processCommand, type EngineState } from '../engine/index.js';
+import { amt, createRng, SYMBOL } from './harness.js';
 
 const USERS = ['u0', 'u1', 'u2', 'u3', 'u4'];
 const T0 = 1_700_000_000_000;
 
 /** Runs a seeded workload through the real engine and returns every event plus the final engine state. */
-export function simulate(seed: number, count: number): { events: Event[]; ledger: Ledger } {
+export function simulate(seed: number, count: number): { events: Event[]; ledger: Ledger; state: EngineState } {
   const rng = createRng(seed);
   const pick = <T>(items: T[]): T => items[Math.floor(rng() * items.length)]!;
   const state = createState();
@@ -46,5 +45,5 @@ export function simulate(seed: number, count: number): { events: Event[]; ledger
       run('WITHDRAW_REQUEST', { withdrawalId: `w${index}`, userId: user, asset: 'USDT', amount: amt('5') }, user);
     }
   }
-  return { events, ledger: state.balances as Ledger };
+  return { events, ledger: state.balances as Ledger, state };
 }

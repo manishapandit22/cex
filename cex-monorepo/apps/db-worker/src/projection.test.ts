@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Event } from '@cex/types';
 import { isSystemAccount, toOperations } from './project.js';
 import { MemoryStore } from './store.js';
-import { simulate } from './test-utils/simulate.js';
+import { simulate } from '../../engine/src/test-utils/simulate.js';
 
 const T0 = 1_700_000_000_000;
 

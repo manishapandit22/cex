@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Redis } from 'ioredis';
 import { GROUP, STREAM, STREAM_FIELD, type Event } from '@cex/types';
-import { simulate } from './test-utils/simulate.js';
+import { simulate } from '../../engine/src/test-utils/simulate.js';
 import { MemoryStore, type ProjectionStore } from './store.js';
 import type { Operation } from './project.js';
 import { DbWorker } from './worker.js';
