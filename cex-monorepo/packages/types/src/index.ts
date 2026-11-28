@@ -64,3 +64,9 @@ export interface TickerFrame extends TickerSnapshot { e: 'ticker'; }
 export interface KlineFrame { e: 'kline'; s: string; i: KlineInterval; t: number; o: string; h: string; l: string; c: string; v: string; x: boolean; }
 export interface OrderUpdateFrame { e: 'orderUpdate'; orderId: string; market: string; status: string; filledQuantity: string; reason?: string; }
 export interface BalanceUpdateFrame { e: 'balanceUpdate'; asset: string; available: string; locked: string; }
+
+/** First frame of a depth subscription (and of every resync): the book as of `seq`. Later depthUpdate frames start at seq + 1. */
+export interface DepthSnapshotFrame { e: 'depthSnapshot'; seq: number; s: string; b: [string, string][]; a: [string, string][]; }
+export type WsErrorCode = 'INVALID_MESSAGE' | 'INVALID_STREAM' | 'UNAUTHENTICATED' | 'INVALID_TOKEN' | 'TOKEN_EXPIRED' | 'TOO_MANY_SUBSCRIPTIONS' | 'RESYNC_FAILED';
+export interface WsErrorFrame { e: 'error'; code: WsErrorCode; message: string; }
+export interface WsPongFrame { e: 'pong'; }
