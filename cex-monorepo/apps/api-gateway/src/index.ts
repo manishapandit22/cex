@@ -9,19 +9,47 @@ import { Redis } from 'ioredis';
 import { ZodError } from 'zod';
 import { loadConfig, type Config } from '@cex/config';
 import { prisma, type PrismaClient } from '@cex/db';
+import { createLogger } from '@cex/logger';
 import { AppError } from './errors/app-error.js';
 import { requireRole } from './middleware/auth.js';
+import { RouteRegistry } from './openapi.js';
 import { authRoutes } from './routes/auth.js';
+import { documentAuthRoutes } from './routes/docs.js';
+import { tradingRoutes } from './routes/trading.js';
+import { EngineClient } from './services/engine-client.js';
+import { MarketConfigCache } from './services/market-config-cache.js';
+import { OrderService, type EngineSender } from './services/order-service.js';
+import { PrismaTradingRepo, type TradingRepo } from './services/trading-repo.js';
+import { withinLimit } from './util/rate-limit.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
     gatewayConfig: Config;
     prisma: PrismaClient;
     redis: Redis;
+    /** Present when the trading routes are enabled. Call refresh() after changing a market. */
+    marketConfig: MarketConfigCache;
   }
 }
 
-export interface GatewayDependencies { prisma?: PrismaClient; redis?: Redis; }
+/** Minimal logger surface the gateway uses (pino satisfies it). */
+export interface GatewayLogger {
+  info(object: Record<string, unknown>, message: string): void;
+  warn(object: Record<string, unknown>, message: string): void;
+}
+
+export interface GatewayDependencies {
+  prisma?: PrismaClient;
+  redis?: Redis;
+  /** Sends commands to the engine. The trading routes exist only when this is given. */
+  engine?: EngineSender;
+  repo?: TradingRepo;
+  logger?: GatewayLogger;
+}
+
+/** Section 6.1: 100 requests per second per IP. Section 8 step 6: slow-request warning above 200 ms. */
+const REQUESTS_PER_SECOND_PER_IP = 100;
+const SLOW_REQUEST_MS = 200;
 
 export async function buildApp(config: Config = loadConfig(), dependencies: GatewayDependencies = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, genReqId: () => randomUUID() });
@@ -35,6 +63,20 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
   await app.register(cookie);
   await app.register(jwt, { secret: config.JWT_ACCESS_SECRET });
   await app.register(rateLimit, { global: false, redis, keyGenerator: (request) => request.ip });
+
+  const logger = dependencies.logger ?? (() => { const l = createLogger('api-gateway'); l.level = config.LOG_LEVEL; return l; })();
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('x-request-id', request.id);
+    if (request.url === '/api/v1/healthz') return;
+    if (!(await withinLimit(redis, 'ip', request.ip, REQUESTS_PER_SECOND_PER_IP, 1000))) {
+      throw new AppError('RATE_LIMITED', 429, 'Too many requests from this address.');
+    }
+  });
+  app.addHook('onResponse', async (request, reply) => {
+    const fields = { requestId: request.id, method: request.method, url: request.url.split('?')[0] ?? request.url, statusCode: reply.statusCode, ms: Math.round(reply.elapsedTime) };
+    if (reply.elapsedTime > SLOW_REQUEST_MS) logger.warn(fields, 'Slow request');
+    else logger.info(fields, 'Request');
+  });
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof ZodError) return reply.code(400).send({ error: { code: 'VALIDATION_ERROR', message: 'Invalid request.', details: error.flatten() } });
@@ -52,6 +94,20 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
     return { status: 'ok' };
   });
   await app.register(authRoutes, { prefix: '/api/v1/auth' });
+
+  const registry = new RouteRegistry();
+  documentAuthRoutes(registry);
+  if (dependencies.engine) {
+    const repo = dependencies.repo ?? new PrismaTradingRepo(app.prisma);
+    const markets = new MarketConfigCache(repo, redis);
+    await markets.load();
+    markets.startAutoRefresh(60_000, (error) => logger.warn({ err: String(error) }, 'Market config refresh failed'));
+    app.addHook('onClose', async () => markets.stop());
+    app.decorate('marketConfig', markets);
+    const orders = new OrderService({ engine: dependencies.engine, repo, markets, redis });
+    tradingRoutes(app, { registry, orders, repo, markets });
+  }
+  if (process.env.NODE_ENV !== 'production') app.get('/docs', async () => registry.document());
   app.get('/api/v1/admin/test', { preHandler: requireRole('ADMIN') }, async () => ({ ok: true }));
 
   app.addHook('onClose', async () => {
@@ -61,6 +117,21 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
 }
 
 if (process.env.NODE_ENV !== 'test') {
-  const app = await buildApp();
-  await app.listen({ host: '0.0.0.0', port: app.gatewayConfig.API_PORT });
+  const config = loadConfig();
+  const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
+  // XREAD BLOCK holds its connection, so replies are read on their own.
+  const replyConnection = new Redis(config.REDIS_URL);
+  const engine = new EngineClient(redis, replyConnection, { maxQueueLen: config.MAX_QUEUE_LEN });
+  await engine.start();
+  const app = await buildApp(config, { redis, engine });
+  const stop = async (): Promise<void> => {
+    await app.close();
+    await engine.stop();
+    replyConnection.disconnect();
+    await redis.quit();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void stop());
+  process.on('SIGTERM', () => void stop());
+  await app.listen({ host: '0.0.0.0', port: config.API_PORT });
 }

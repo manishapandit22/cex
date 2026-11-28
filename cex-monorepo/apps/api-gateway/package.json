@@ -9,6 +9,8 @@
   "dependencies": {
     "@cex/config": "0.1.0",
     "@cex/db": "0.1.0",
+    "@cex/logger": "0.1.0",
+    "@cex/money": "0.1.0",
     "@cex/types": "0.1.0",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^10.0.1",
@@ -18,7 +20,8 @@
     "argon2": "^0.41.1",
     "fastify": "^5.2.1",
     "ioredis": "^5.4.2",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "zod-to-json-schema": "^3.24.1"
   },
   "devDependencies": {
     "ioredis-mock": "^8.13.1"

@@ -37,6 +37,8 @@ export const KEY = {
   ticker: (market: string): string => `ticker:${market}`,
   /** Market-data's own resume point (state plus the stream id it covers). */
   mdCheckpoint: 'md:checkpoint',
+  marketCfg: (symbol: string): string => `marketcfg:${symbol}`,
+  rl: (scope: string, id: string): string => `rl:${scope}:${id}`,
 } as const;
 export const CHAN = {
   depth: (market: string): string => `md:depth:${market}`,
