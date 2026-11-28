@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { MarketDto, OrderDto, TradeDto } from '@cex/types';
 import { Button } from '@/components/ui/button';
 import { Table, type Column } from '@/components/ui/table';
@@ -9,6 +9,7 @@ import { toast } from '@/components/ui/toast';
 import { api } from '@/lib/client';
 import { barWidth, formatAmount, formatPrice, formatQty } from '@/lib/format';
 import { describeError } from '@/lib/messages';
+import { usePaged } from '@/lib/use-paged';
 import { cn } from '@/lib/cn';
 import { useBalances } from '@/stores/balances';
 import { useOrders } from '@/stores/orders';
@@ -17,22 +18,6 @@ type Tab = 'open' | 'history' | 'trades' | 'balances';
 
 const when = (iso: string): string => new Date(iso).toLocaleString([], { hour12: false });
 const sideTone = (side: string): string => (side === 'BUY' ? 'text-up' : 'text-down');
-
-/** A list read page by page from the server, with "Load more". */
-function usePaged<T>(fetchPage: (cursor: string | undefined) => Promise<{ items: T[]; nextCursor: string | null }>, active: boolean) {
-  const [state, setState] = useState<{ items: T[]; cursor: string | null; status: 'idle' | 'loading' | 'ready' | 'error'; error: string | null }>({ items: [], cursor: null, status: 'idle', error: null });
-  const load = useCallback(async (more: boolean) => {
-    setState((s) => ({ ...s, status: 'loading', error: null }));
-    try {
-      const page = await fetchPage(more ? state.cursor ?? undefined : undefined);
-      setState((s) => ({ items: more ? [...s.items, ...page.items] : page.items, cursor: page.nextCursor, status: 'ready', error: null }));
-    } catch (error) {
-      setState((s) => ({ ...s, status: 'error', error: describeError(error) }));
-    }
-  }, [fetchPage, state.cursor]);
-  useEffect(() => { if (active && state.status === 'idle') void load(false); }, [active, state.status, load]);
-  return { ...state, load, reset: () => setState({ items: [], cursor: null, status: 'idle', error: null }) };
-}
 
 export function UserTabs({ market }: { market: MarketDto }) {
   const [tab, setTab] = useState<Tab>('open');
@@ -48,11 +33,9 @@ export function UserTabs({ market }: { market: MarketDto }) {
     const page = await api.myTrades({ market: market.symbol, cursor, limit: 25 });
     return { items: page.trades, nextCursor: page.nextCursor };
   }, [market.symbol]);
-  const history = usePaged<OrderDto>(fetchHistory, tab === 'history');
-  const trades = usePaged<TradeDto>(fetchTrades, tab === 'trades');
-  // A new market or a new fill makes the finished lists stale; they are read again the next time they are opened.
-  useEffect(() => { history.reset(); trades.reset(); }, [market.symbol]);
-
+  // The finished lists are read when their tab is opened, and again for a different market.
+  const history = usePaged<OrderDto>(fetchHistory, tab === 'history', market.symbol);
+  const trades = usePaged<TradeDto>(fetchTrades, tab === 'trades', market.symbol);
   async function cancel(order: OrderDto): Promise<void> {
     setCancelling((current) => new Set(current).add(order.orderId));
     try {
@@ -90,7 +73,7 @@ export function UserTabs({ market }: { market: MarketDto }) {
     }] : []),
   ];
 
-  const more = (list: { cursor: string | null; status: string; load(more: boolean): Promise<void> }) => list.cursor && (
+  const more = (list: { hasMore: boolean; status: string; load(more: boolean): Promise<void> }) => list.hasMore && (
     <div className="p-2 text-center"><Button variant="secondary" loading={list.status === 'loading'} onClick={() => void list.load(true)}>Load more</Button></div>
   );
 
