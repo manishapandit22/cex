@@ -12,9 +12,11 @@
     "dev": "tsx watch apps/api-gateway/src/index.ts",
     "lint": "eslint . --ext .ts,.tsx --max-warnings=0",
     "test": "vitest run",
+    "load:users": "tsx --env-file=.env scripts/load-users.ts",
     "reconcile": "tsx --env-file=.env scripts/reconcile.ts",
     "coverage": "vitest run --coverage --project @cex/engine --project @cex/money --project @cex/api-gateway --exclude \"**/*.bench.test.ts\" --exclude \"**/*.integration.test.ts\"",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json"
   },
   "devDependencies": {
     "@types/eslint": "^8.56.12",

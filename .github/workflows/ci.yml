@@ -1,0 +1,81 @@
+# NOT YET RUN on GitHub. Written to match the commands that were run locally; the first run may need small fixes
+# (cache paths, service health checks). Nothing here has been seen green in CI.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 2 * * *' # the nightly job below, 02:17 UTC
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: cex-monorepo
+
+jobs:
+  verify:
+    # Everything that needs no database: types, lint, tests, and the coverage gates (90% engine and money, 80% gateway services).
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: cex-monorepo/package-lock.json }
+      - run: npm ci
+      - run: npx prisma generate --schema packages/db/prisma/schema.prisma
+      - name: Build the shared packages the apps import from dist
+        run: npm run build -w @cex/types -w @cex/money -w @cex/config -w @cex/logger -w @cex/db
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run typecheck:tests
+      - run: npm run typecheck -w @cex/web
+      - run: npm run typecheck:e2e -w @cex/web
+      # The benchmarks assert speed (100,000 orders a second) and are not reliable on a shared runner.
+      # Also left out: the database package's seed test, which needs Postgres (the nightly job runs it).
+      - run: npx vitest run --exclude "**/*.bench.test.ts" --exclude "**/*.integration.test.ts" --exclude "**/seed.test.ts"
+      - run: npm run coverage
+      - name: The web app builds
+        run: npm run build -w @cex/web
+        env: { NEXT_TELEMETRY_DISABLED: '1' }
+
+  nightly:
+    # The long runs: a million fuzzed commands with every invariant checked, and the full write path against real
+    # Postgres and Redis. Not on every push because of the time.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg16
+        env: { POSTGRES_USER: cex_user, POSTGRES_PASSWORD: cex_dev_pw, POSTGRES_DB: cex_db }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cex_user -d cex_db" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://cex_user:cex_dev_pw@localhost:5432/cex_db
+      # The service above has no password, unlike docker-compose.dev.yml, so the test URL has none either.
+      REDIS_TEST_URL: redis://localhost:6379
+      SEED_ADMIN_PASSWORD: ci-only-admin-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: cex-monorepo/package-lock.json }
+      - run: npm ci
+      - run: npx prisma generate --schema packages/db/prisma/schema.prisma
+      - run: npm run build -w @cex/types -w @cex/money -w @cex/config -w @cex/logger -w @cex/db
+      - name: Migrate the database
+        run: npx prisma migrate deploy --schema packages/db/prisma/schema.prisma
+
+      - name: Fuzz 1,000,000 commands, every invariant checked
+        run: npm run fuzz -w @cex/engine -- --commands 1000000
+
+      - name: Integration tests against real Postgres and Redis
+        run: npx vitest run --exclude "**/*.bench.test.ts" integration seed.test

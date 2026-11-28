@@ -21,7 +21,7 @@ export interface AdminResult { ok: true; pending: boolean; [field: string]: unkn
 const plain = (value: unknown): Record<string, unknown> =>
   JSON.parse(JSON.stringify(value, (_key, entry: unknown) => (typeof entry === 'bigint' ? entry.toString() : entry))) as Record<string, unknown>;
 
-const marketPayload = (m: MarketRow): Command['payload'] => ({
+export const marketPayload = (m: MarketRow): Command['payload'] => ({
   symbol: m.symbol, baseAsset: m.baseAsset, quoteAsset: m.quoteAsset, tickSize: m.tickSize.toString(), lotSize: m.lotSize.toString(),
   minNotional: m.minNotional.toString(), makerFeeBps: String(m.makerFeeBps), takerFeeBps: String(m.takerFeeBps), status: m.status,
 });

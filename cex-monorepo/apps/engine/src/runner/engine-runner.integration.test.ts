@@ -73,7 +73,7 @@ describe.skipIf(!available)('EngineRunner with Redis', () => {
     const events = await readStream<Event>(redis, STREAM.EVENTS);
     expect(events).toHaveLength(commands.length);
     events.forEach((event, index) => expect(event.engineSeq).toBe(String(index + 1)));
-    expect(state.balances.get('u0', 'USDT').available).toBe(BigInt(amt('200')));
+    expect((state.balances as Ledger).get('u0', 'USDT').available).toBe(BigInt(amt('200')));
     expect(await pendingCount(redis)).toBe(0);
   }, 60_000);
 
@@ -86,7 +86,7 @@ describe.skipIf(!available)('EngineRunner with Redis', () => {
     expect(second).toEqual(first);
     expect(first).toMatchObject({ status: 'OK', balance: { asset: 'USDT', available: amt('10') } });
     expect(await redis.xlen(STREAM.EVENTS)).toBe(1);
-    expect(state.balances.get('alice', 'USDT').available).toBe(BigInt(amt('10')));
+    expect((state.balances as Ledger).get('alice', 'USDT').available).toBe(BigInt(amt('10')));
   });
 
   it('answers a duplicate clientOrderId with the original order', async () => {
@@ -113,7 +113,7 @@ describe.skipIf(!available)('EngineRunner with Redis', () => {
     await runner().start();
     expect(await pendingCount(redis)).toBe(0);
     expect(await redis.xlen(STREAM.REPLIES)).toBe(2);
-    expect(state.balances.get('alice', 'USDT').available).toBe(BigInt(amt('12')));
+    expect((state.balances as Ledger).get('alice', 'USDT').available).toBe(BigInt(amt('12')));
   });
 
   it('applies a command exactly once when the engine dies after processing but before the ack', async () => {
@@ -122,14 +122,14 @@ describe.skipIf(!available)('EngineRunner with Redis', () => {
     await enqueue(redis, [deposit('alice', '5', 'd1')]);
     await expect(crashing.pollOnce(50)).rejects.toThrow('simulated crash');
     // In memory the deposit happened; in Redis nothing was published and the entry is still pending.
-    expect(state.balances.get('alice', 'USDT').available).toBe(BigInt(amt('5')));
+    expect((state.balances as Ledger).get('alice', 'USDT').available).toBe(BigInt(amt('5')));
     expect(await redis.xlen(STREAM.REPLIES)).toBe(0);
     expect(await pendingCount(redis)).toBe(1);
 
     // Restart with the same state (Phase 10 restores it from the journal).
     await runner().start();
     expect(await pendingCount(redis)).toBe(0);
-    expect(state.balances.get('alice', 'USDT').available).toBe(BigInt(amt('5')));
+    expect((state.balances as Ledger).get('alice', 'USDT').available).toBe(BigInt(amt('5')));
     expect(await readStream<EngineReply>(redis, STREAM.REPLIES)).toMatchObject([{ commandId: 'd1', status: 'OK' }]);
     expect(await readStream<Event>(redis, STREAM.EVENTS)).toMatchObject([{ commandId: 'd1', type: 'BALANCE_UPDATED' }]);
   });

@@ -393,7 +393,8 @@ describe('balance manager hooks', () => {
   });
 
   it('rejects with INSUFFICIENT_FUNDS when the balance manager refuses the lock', () => {
-    const refusing: BalanceManager = { lockForOrder: () => false, releaseLock: () => undefined, settleTrade: () => undefined };
+    // Only the lock matters here; the rest of the interface is never reached because the order is rejected first.
+    const refusing = { lockForOrder: () => false, releaseLock: () => undefined, settleTrade: () => undefined } as unknown as BalanceManager;
     const h = new Harness({ balances: refusing });
     const events = h.limit('alice', 'a1', 'BUY', '100', '1');
     expect(types(events)).toEqual(['ORDER_REJECTED']);

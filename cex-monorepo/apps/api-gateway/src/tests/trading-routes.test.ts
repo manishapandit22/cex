@@ -173,6 +173,91 @@ describe('POST /order validation and rejections', () => {
   });
 });
 
+describe('when Postgres is unreachable, trading carries on', () => {
+  /** The same repo, but every read fails the way a dead database would. */
+  async function bootWithDeadDatabase(): Promise<FastifyInstance> {
+    const live = new MemoryTradingRepo(engine);
+    const dead = new Proxy(live, {
+      get: (target, key: keyof MemoryTradingRepo) => (key === 'markets' ? target.markets.bind(target) : async () => { throw new Error('connection refused'); }),
+    });
+    await app.close();
+    const r = new RedisMock();
+    await r.flushall();
+    app = await buildApp(config, { prisma: {} as never, redis: r as never, engine, repo: dead as never, logger: { info: () => undefined, warn: () => undefined } });
+    return app;
+  }
+
+  it('an order is still placed: the advisory balance check is skipped and the engine decides', async () => {
+    await bootWithDeadDatabase();
+    const placed = await order(ALICE, limit('BUY', '100', '1'));
+    expect(placed.statusCode, placed.body).toBe(201);
+    expect(engine.state.markets.get(SOL)!.book.size).toBe(1);
+    // The engine's own check still stops an order nobody can pay for.
+    const broke = await order(ALICE, limit('BUY', '100', '1000'));
+    expect(broke.statusCode).toBe(422);
+    expect(broke.json().error.code).toBe('INSUFFICIENT_FUNDS');
+  });
+
+  it('a cancel works when the client names the market, and says what to do when it does not', async () => {
+    const placed = await order(ALICE, limit('BUY', '100', '1'));
+    const orderId = placed.json().orderId as string;
+    await bootWithDeadDatabase();
+    const blind = await app.inject({ method: 'DELETE', url: `/api/v1/order/${orderId}`, headers: as(ALICE), remoteAddress: '10.8.0.1' });
+    expect(blind.statusCode).toBe(503);
+    expect(blind.json().error.code).toBe('SERVICE_UNAVAILABLE');
+    expect(engine.state.markets.get(SOL)!.book.size).toBe(1); // nothing was cancelled on a guess
+    const withMarket = await app.inject({ method: 'DELETE', url: `/api/v1/order/${orderId}?market=${SOL}`, headers: as(ALICE), remoteAddress: '10.8.0.2' });
+    expect(withMarket.statusCode).toBe(200);
+    expect(engine.state.markets.get(SOL)!.book.size).toBe(0);
+  });
+
+  it('a cancel by someone else is still refused by the engine when the database cannot help', async () => {
+    const orderId = (await order(ALICE, limit('BUY', '100', '1'))).json().orderId as string;
+    await bootWithDeadDatabase();
+    const response = await app.inject({ method: 'DELETE', url: `/api/v1/order/${orderId}?market=${SOL}`, headers: as(BOB), remoteAddress: '10.8.0.3' });
+    expect(response.statusCode).toBe(404);
+    expect(engine.state.markets.get(SOL)!.book.size).toBe(1);
+  });
+});
+
+describe('rate limits are configurable', () => {
+  async function bootWith(overrides: Partial<Config>): Promise<FastifyInstance> {
+    const e = new InProcessEngine();
+    await e.run({
+      type: 'MARKET_CONFIG',
+      payload: { symbol: SOL, baseAsset: 'SOL', quoteAsset: 'USDT', tickSize: amt('0.01'), lotSize: amt('0.001'), minNotional: amt('1'), makerFeeBps: '8', takerFeeBps: '10', status: 'ACTIVE' },
+    });
+    await e.run({ type: 'DEPOSIT', userId: ALICE, payload: { asset: 'USDT', amount: amt('100000') } });
+    const r = new RedisMock();
+    await r.flushall();
+    return buildApp({ ...config, ...overrides } as Config, { prisma: {} as never, redis: r as never, engine: e, repo: new MemoryTradingRepo(e), logger: { info: () => undefined, warn: () => undefined } });
+  }
+
+  it('RATE_LIMIT_IP_PER_SEC raises the per-address limit, which is what lets a single load generator through', async () => {
+    const wide = await bootWith({ RATE_LIMIT_IP_PER_SEC: 500 });
+    let blocked = 0;
+    for (let i = 0; i < 300; i += 1) if ((await wide.inject({ method: 'GET', url: '/api/v1/markets', remoteAddress: '10.5.5.5' })).statusCode === 429) blocked += 1;
+    expect(blocked).toBe(0);
+    await wide.close();
+    const narrow = await bootWith({ RATE_LIMIT_IP_PER_SEC: 10 });
+    blocked = 0;
+    for (let i = 0; i < 25; i += 1) if ((await narrow.inject({ method: 'GET', url: '/api/v1/markets', remoteAddress: '10.5.5.6' })).statusCode === 429) blocked += 1;
+    expect(blocked).toBe(15);
+    await narrow.close();
+  });
+
+  it('RATE_LIMIT_ORDERS_PER_SEC changes how many orders one user may send per second', async () => {
+    const tight = await bootWith({ RATE_LIMIT_ORDERS_PER_SEC: 3 });
+    const token = tight.jwt.sign({ sub: ALICE, role: 'USER' } as never);
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      statuses.push((await tight.inject({ method: 'POST', url: '/api/v1/order', headers: { authorization: `Bearer ${token}` }, remoteAddress: `10.6.0.${i + 1}`, payload: limit('BUY', '100', '0.1') as never })).statusCode);
+    }
+    expect(statuses).toEqual([201, 201, 201, 429, 429]);
+    await tight.close();
+  });
+});
+
 describe('order lifecycle', () => {
   it('sign-in aside: deposit, place, see it open, cancel, balance unlocked', async () => {
     const before = (await get('/api/v1/balances')).json().balances as Array<{ asset: string; available: string; locked: string }>;

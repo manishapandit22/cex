@@ -69,7 +69,7 @@ const real = (sub: string, role = 'USER'): string => app.jwt.sign({ sub, role } 
 
 let remote = 0;
 /** Each request comes from its own address, so the per-IP limit (tested elsewhere) never hides what is being checked. */
-function call(method: string, url: string, options: { token?: string; headers?: Record<string, string>; payload?: unknown; cookies?: Record<string, string> } = {}) {
+function call(method: string, url: string, options: { token?: string | undefined; headers?: Record<string, string>; payload?: unknown; cookies?: Record<string, string> } = {}) {
   remote += 1;
   return app.inject({
     method: method as 'GET', url, remoteAddress: `10.${(remote >> 16) & 255}.${(remote >> 8) & 255}.${remote & 255}`,

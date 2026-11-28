@@ -8,3 +8,4 @@ coverage/
 *.log
 data/
 *.tsbuildinfo
+load/users.json

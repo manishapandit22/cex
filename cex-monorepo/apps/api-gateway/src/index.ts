@@ -21,6 +21,7 @@ import { walletRoutes } from './routes/wallet.js';
 import { AdminService } from './services/admin-service.js';
 import { EngineClient } from './services/engine-client.js';
 import { MarketConfigCache } from './services/market-config-cache.js';
+import { syncMarketsToEngine } from './services/market-sync.js';
 import { OrderService, type EngineSender } from './services/order-service.js';
 import { PrismaTradingRepo, type TradingRepo } from './services/trading-repo.js';
 import { PrismaWalletRepo, type WalletRepo } from './services/wallet-repo.js';
@@ -53,8 +54,9 @@ export interface GatewayDependencies {
   logger?: GatewayLogger;
 }
 
-/** Section 6.1: 100 requests per second per IP. Section 8 step 6: slow-request warning above 200 ms. */
-const REQUESTS_PER_SECOND_PER_IP = 100;
+/** Section 6.1 defaults: 100 requests per second per IP, 20 order requests per second per user (RATE_LIMIT_* override them). */
+const DEFAULT_REQUESTS_PER_SECOND_PER_IP = 100;
+const DEFAULT_ORDERS_PER_SECOND_PER_USER = 20;
 const SLOW_REQUEST_MS = 200;
 
 export async function buildApp(config: Config = loadConfig(), dependencies: GatewayDependencies = {}): Promise<FastifyInstance> {
@@ -78,7 +80,7 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
   app.addHook('onRequest', async (request, reply) => {
     reply.header('x-request-id', request.id);
     if (request.url === '/api/v1/healthz') return;
-    if (!(await withinLimit(redis, 'ip', request.ip, REQUESTS_PER_SECOND_PER_IP, 1000))) {
+    if (!(await withinLimit(redis, 'ip', request.ip, config.RATE_LIMIT_IP_PER_SEC ?? DEFAULT_REQUESTS_PER_SECOND_PER_IP, 1000))) {
       throw new AppError('RATE_LIMITED', 429, 'Too many requests from this address.');
     }
   });
@@ -128,7 +130,7 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
     markets.startAutoRefresh(60_000, (error) => logger.warn({ err: String(error) }, 'Market config refresh failed'));
     app.addHook('onClose', async () => markets.stop());
     app.decorate('marketConfig', markets);
-    const orders = new OrderService({ engine: dependencies.engine, repo, markets, redis });
+    const orders = new OrderService({ engine: dependencies.engine, repo, markets, redis, ordersPerSecond: config.RATE_LIMIT_ORDERS_PER_SEC ?? DEFAULT_ORDERS_PER_SECOND_PER_USER });
     tradingRoutes(app, { registry, orders, repo, markets });
     marketRoutes(app, { registry, repo, markets, redis });
     const walletRepo = dependencies.walletRepo ?? new PrismaWalletRepo(app.prisma);
@@ -153,6 +155,9 @@ if (process.env.NODE_ENV !== 'test') {
   const engine = new EngineClient(redis, replyConnection, { maxQueueLen: config.MAX_QUEUE_LEN });
   await engine.start();
   const app = await buildApp(config, { redis, engine });
+  // The engine only knows markets it was told about. Tell it the ones Postgres holds (seeded, or made while it was down).
+  const sync = await syncMarketsToEngine(engine, app.marketConfig);
+  console.log(JSON.stringify({ msg: 'Markets sent to the engine', sent: sync.sent, failed: sync.failed }));
   const stop = async (): Promise<void> => {
     await app.close();
     await engine.stop();

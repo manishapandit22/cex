@@ -104,7 +104,10 @@ export class OrderService {
     const need = input.side === 'SELL'
       ? { asset: market.baseAsset, amount: BigInt(input.quantity as string) }
       : { asset: market.quoteAsset, amount: input.type === 'MARKET' ? BigInt(input.quoteQuantity as string) : lockForBuyLimit(BigInt(input.price as string), BigInt(input.quantity as string)) };
-    const row = (await this.deps.repo.balances(userId)).find((balance) => balance.asset === need.asset);
+    // If Postgres cannot be reached the check is skipped: the engine does not depend on the database, so a database
+    // outage must not stop trading, and the engine's own check still applies.
+    const balances = await this.deps.repo.balances(userId).catch(() => []);
+    const row = balances.find((balance) => balance.asset === need.asset);
     if (row && row.available < need.amount) {
       throw new AppError(RejectCode.INSUFFICIENT_FUNDS, 422, `Not enough available ${need.asset}.`, { asset: need.asset });
     }
@@ -131,7 +134,13 @@ export class OrderService {
 
   async cancel(userId: string, orderId: string, marketHint: string | undefined): Promise<ServiceResult> {
     await this.throttle(userId);
-    const known = await this.deps.repo.findOrder(orderId);
+    // Postgres is only a shortcut here. If it cannot be reached the cancel can still go to the engine, which knows
+    // every order, provided the client says which market the order is in.
+    let lookupFailed = false;
+    const known = await this.deps.repo.findOrder(orderId).catch(() => { lookupFailed = true; return null; });
+    if (lookupFailed && marketHint === undefined) {
+      throw new AppError('SERVICE_UNAVAILABLE', 503, 'Cannot look up that order right now. Try again, or say which market it is in.');
+    }
     // Another user's order looks the same as one that does not exist.
     if (known && known.userId !== userId) throw reject(RejectCode.ORDER_NOT_FOUND, 404);
     if (known && (FINISHED_STATUSES as readonly string[]).includes(known.status)) throw reject(RejectCode.ORDER_NOT_FOUND, 404);

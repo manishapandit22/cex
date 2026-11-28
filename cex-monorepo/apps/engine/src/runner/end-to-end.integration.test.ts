@@ -59,7 +59,7 @@ describe.skipIf(!available)('EngineClient to EngineRunner over Redis', () => {
 
     expect(replied).toBe(total);
     expect(rate).toBeGreaterThanOrEqual(3000);
-    expect(state.balances.get('u0', 'USDT').available).toBe(BigInt(amt('150')));
+    expect((state.balances as Ledger).get('u0', 'USDT').available).toBe(BigInt(amt('150')));
     const [pending] = (await connections[0]!.xpending(STREAM.COMMANDS, GROUP.ENGINE)) as [number];
     expect(pending).toBe(0);
   }, 60_000);

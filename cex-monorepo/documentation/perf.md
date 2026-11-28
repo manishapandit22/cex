@@ -31,3 +31,31 @@ What these numbers do and do not show:
 
 To close this item: run the script against a deployed server from a separate load machine (or k6) with 5,000
 clients and record the result here.
+
+## Order flow under load (Phase 18)
+
+**Target:** 3,000 orders per second for 10 minutes from 500 users; record gateway p50/p95/p99, engine CPU, queue length and DB
+worker lag. **Status: not run.** k6 is not installed here and the stack needs Docker.
+
+The script is `load/orders.k6.js` (steps in its header). Two things stood in the way of a single-machine run and were
+fixed so it can happen:
+
+- The gateway limits each address to 100 requests a second, so one load generator would be answered with `429`.
+  `RATE_LIMIT_IP_PER_SEC` (and `RATE_LIMIT_ORDERS_PER_SEC`) now set these limits; the defaults are unchanged.
+- Sign-up and sign-in are limited to 5 a minute per address. `npm run load:users` creates and funds the users directly and
+  writes their ids to `load/users.json`; the script then mints its own access tokens. Authentication cost is therefore
+  **not** in the order latency it reports.
+
+| Date | Orders/s | Duration | p50 | p95 | p99 | Failures | Engine CPU | Max queue | Worker lag |
+| ---- | -------- | -------- | --- | --- | --- | -------- | ---------- | --------- | ---------- |
+| – | – | – | not yet run | – | – | – | – | – | – |
+
+## Engine throughput, measured
+
+What has been measured, in process, with no network and no persistence (so an upper bound, not a promise):
+
+- The in-process benchmark asks for 100,000 orders a second. On this development machine (Windows 11, 8 GB RAM, other
+  programs running) it reached about 53,000 to 66,000, so that assertion fails here. It has not been run on a quieter or
+  faster machine.
+- The fuzz run processes 1,000,000 commands across four seeds in about a minute with every invariant checked after every
+  command, about 15,000 commands a second including the checks.

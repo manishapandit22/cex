@@ -10,5 +10,6 @@ export default defineConfig({
   timeout: 30_000,
   retries: 0,
   use: { baseURL: process.env.WEB_URL ?? 'http://localhost:3000', trace: 'retain-on-failure' },
-  webServer: process.env.WEB_URL ? undefined : { command: 'npm run dev', url: 'http://localhost:3000', reuseExistingServer: true, timeout: 120_000 },
+  // Start the dev server unless one is already running somewhere else (WEB_URL).
+  ...(process.env.WEB_URL ? {} : { webServer: { command: 'npm run dev', url: 'http://localhost:3000', reuseExistingServer: true, timeout: 120_000 } }),
 });

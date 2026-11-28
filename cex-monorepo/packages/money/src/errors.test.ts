@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MoneyError, SCALE, calcFee, deserialize, fromScaled, isMultipleOf, lockForBuyLimit, maxBig, minBig, mulDiv, mulDivCeil, quoteAmount, serialize, toScaled, zScaledString,
-} from './index';
+} from './index.js';
 
 /** What the money helpers do with input they must not accept. Each of these refusals protects a balance. */
 describe('toScaled refuses anything that is not a plain non-negative decimal', () => {

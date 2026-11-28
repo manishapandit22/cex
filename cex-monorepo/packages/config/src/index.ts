@@ -12,6 +12,9 @@ export const configSchema = z.object({
   SNAPSHOT_EVERY_N: z.coerce.number().int().positive(), SEED_FROM_DB: booleanString, ENGINE_ASSERT: booleanString,
   DEV_DEPOSIT_MAX: z.string().regex(/^\d+$/), SEED_ADMIN_PASSWORD: z.string().min(1),
   NEXT_PUBLIC_API_URL: z.string().url(), NEXT_PUBLIC_WS_URL: z.string().url(), LOG_LEVEL: z.string().min(1),
+  // Section 6.1 limits. The defaults are the specified ones; raise them only to load-test from few addresses.
+  RATE_LIMIT_IP_PER_SEC: z.coerce.number().int().positive().default(100),
+  RATE_LIMIT_ORDERS_PER_SEC: z.coerce.number().int().positive().default(20),
 });
 
 export type Config = z.infer<typeof configSchema>;
