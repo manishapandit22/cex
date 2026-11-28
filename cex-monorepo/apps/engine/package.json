@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "tsx --env-file=../../.env src/main.ts",
     "engine:verify": "tsx --env-file=../../.env src/cli.ts verify",
-    "engine:snapshot-now": "tsx --env-file=../../.env src/cli.ts snapshot-now"
+    "engine:snapshot-now": "tsx --env-file=../../.env src/cli.ts snapshot-now",
+    "fuzz": "tsx src/fuzz/cli.ts"
   },
   "dependencies": {
     "@cex/config": "0.1.0",

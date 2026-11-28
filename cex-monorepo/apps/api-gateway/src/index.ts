@@ -4,7 +4,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { Redis } from 'ioredis';
 import { ZodError } from 'zod';
 import { loadConfig, type Config } from '@cex/config';
@@ -58,7 +58,11 @@ const REQUESTS_PER_SECOND_PER_IP = 100;
 const SLOW_REQUEST_MS = 200;
 
 export async function buildApp(config: Config = loadConfig(), dependencies: GatewayDependencies = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false, bodyLimit: 64 * 1024, genReqId: () => randomUUID() });
+  const app = Fastify({
+    logger: false, bodyLimit: 64 * 1024, genReqId: () => randomUUID(),
+    // Errors the router raises before any route runs (a path parameter that is too long, a URL that cannot be decoded).
+    frameworkErrors: (_error, _request, reply) => { void (reply as unknown as FastifyReply).code(400).send({ error: { code: 'BAD_REQUEST', message: 'The request could not be understood.', details: {} } }); },
+  });
   const redis = dependencies.redis ?? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
   app.decorate('gatewayConfig', config);
   app.decorate('prisma', dependencies.prisma ?? prisma);
@@ -90,9 +94,23 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
     if (typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 429) {
       return reply.code(429).send({ error: { code: 'RATE_LIMITED', message: 'Too many authentication attempts.', details: {} } });
     }
+    // Errors Fastify raises for a bad request (invalid JSON, a body that is too large, an unsupported content type)
+    // carry their own 4xx status. They are the client's mistake, so they must not be reported as a server failure.
+    const clientStatus = typeof error === 'object' && error !== null && 'statusCode' in error ? Number(error.statusCode) : 0;
+    if (clientStatus >= 400 && clientStatus < 500) {
+      const known: Record<number, [string, string]> = {
+        400: ['BAD_REQUEST', 'The request could not be understood.'],
+        404: ['NOT_FOUND', 'Not found.'],
+        413: ['PAYLOAD_TOO_LARGE', 'The request body is too large.'],
+        415: ['UNSUPPORTED_MEDIA_TYPE', 'Send the request as application/json.'],
+      };
+      const [code, message] = known[clientStatus] ?? ['CLIENT_ERROR', 'The request was refused.'];
+      return reply.code(clientStatus).send({ error: { code, message, details: {} } });
+    }
     request.log.error({ err: error, requestId: request.id }, 'Unhandled request error');
     return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error.', details: {} } });
   });
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found.', details: {} } }));
 
   app.get('/api/v1/healthz', async () => {
     await app.prisma.$queryRawUnsafe('SELECT 1');

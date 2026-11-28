@@ -90,10 +90,18 @@ function readSnapshot(file: string): SnapshotFile | null {
  * Section 3.6 recovery: newest valid snapshot, then every journal record after it, stopping at the first
  * record that fails its CRC (the torn tail is truncated). Invariants are checked before returning.
  * A bad record anywhere but the last segment means acknowledged commands are missing, so it throws.
+ *
+ * With `readOnly` it changes nothing on disk: no directory is created, no temp file removed, and a torn tail is
+ * left where it is and simply not replayed. That is the mode for looking at the state of an engine that may be
+ * running (the reconciliation job), where the tail may only be a record that is still being written.
  */
-export function recoverState(dir: string, assertInvariants = false, log: PersistenceLogger = silent): { state: EngineState; report: RecoveryReport } {
-  fs.mkdirSync(dir, { recursive: true });
-  for (const name of fs.readdirSync(dir)) if (name.endsWith('.tmp')) fs.rmSync(path.join(dir, name));
+export function recoverState(dir: string, assertInvariants = false, log: PersistenceLogger = silent, readOnly = false): { state: EngineState; report: RecoveryReport } {
+  if (readOnly) {
+    if (!fs.existsSync(dir)) throw new Error(`Engine data directory ${dir} does not exist.`);
+  } else {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const name of fs.readdirSync(dir)) if (name.endsWith('.tmp')) fs.rmSync(path.join(dir, name));
+  }
 
   const skippedSnapshots: string[] = [];
   let state: EngineState | null = null;
@@ -133,8 +141,8 @@ export function recoverState(dir: string, assertInvariants = false, log: Persist
     if (read.torn) {
       if (!isLast) throw new Error(`Journal ${segment.name} is corrupt before its end and later segments exist; acknowledged commands may be lost.`);
       truncatedBytes = fs.statSync(file).size - read.validBytes;
-      fs.truncateSync(file, read.validBytes);
-      log.warn({ file: segment.name, truncatedBytes }, 'Truncated torn journal tail');
+      if (!readOnly) fs.truncateSync(file, read.validBytes);
+      log.warn({ file: segment.name, truncatedBytes, readOnly }, readOnly ? 'Ignored torn journal tail' : 'Truncated torn journal tail');
     }
   }
   checkInvariants(state);

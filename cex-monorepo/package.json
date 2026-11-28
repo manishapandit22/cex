@@ -12,6 +12,8 @@
     "dev": "tsx watch apps/api-gateway/src/index.ts",
     "lint": "eslint . --ext .ts,.tsx --max-warnings=0",
     "test": "vitest run",
+    "reconcile": "tsx --env-file=.env scripts/reconcile.ts",
+    "coverage": "vitest run --coverage --project @cex/engine --project @cex/money --project @cex/api-gateway --exclude \"**/*.bench.test.ts\" --exclude \"**/*.integration.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {

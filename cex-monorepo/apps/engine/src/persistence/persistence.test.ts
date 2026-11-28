@@ -126,6 +126,28 @@ describe('journal and recovery', () => {
     second.persistence.close();
   });
 
+  it('read-only recovery reaches the same state without touching a single file', async () => {
+    const commands = script(8, 90);
+    const first = await open({ snapshotEveryN: 1000 });
+    commands.forEach((command, index) => apply(first.persistence, first.state, command, index));
+    first.persistence.close();
+    const file = lastSegment();
+    fs.appendFileSync(file, 'deadbeef\t{"n":91,"seq":"1","stre'); // a record being written right now
+    fs.writeFileSync(path.join(dir, 'snapshot-000000000999.tmp'), 'half a snapshot');
+    const before = fs.readdirSync(dir).sort().map((name) => [name, fs.statSync(path.join(dir, name)).size]);
+
+    const { state, report } = recoverState(dir, false, undefined, true);
+    expect(stateHash(state)).toBe(stateHash(reference(commands, 90)));
+    expect(report.truncatedBytes).toBeGreaterThan(0); // it noticed the tail
+    expect(fs.readdirSync(dir).sort().map((name) => [name, fs.statSync(path.join(dir, name)).size])).toEqual(before); // and left it
+    expect(() => recoverState(path.join(dir, 'missing'), false, undefined, true)).toThrow(/does not exist/);
+    expect(fs.existsSync(path.join(dir, 'missing'))).toBe(false); // read-only does not even create the directory
+
+    // The normal path still repairs.
+    recoverState(dir);
+    expect(fs.existsSync(path.join(dir, 'snapshot-000000000999.tmp'))).toBe(false);
+  });
+
   it('stops at a record whose CRC fails, even when complete lines follow it', async () => {
     const commands = script(4, 50);
     const first = await open({ snapshotEveryN: 1000 });
