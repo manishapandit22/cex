@@ -72,3 +72,21 @@ export interface DepthSnapshotFrame { e: 'depthSnapshot'; seq: number; s: string
 export type WsErrorCode = 'INVALID_MESSAGE' | 'INVALID_STREAM' | 'UNAUTHENTICATED' | 'INVALID_TOKEN' | 'TOKEN_EXPIRED' | 'TOO_MANY_SUBSCRIPTIONS' | 'RESYNC_FAILED';
 export interface WsErrorFrame { e: 'error'; code: WsErrorCode; message: string; }
 export interface WsPongFrame { e: 'pong'; }
+
+// ----- REST response bodies (Section 6.1). Money is a scaled integer in a decimal string; times are ISO-8601. -----
+export interface ApiErrorBody { error: { code: string; message: string; details: Record<string, unknown> }; }
+export interface OrderDto {
+  orderId: string; clientOrderId: string | null; market: string; side: 'BUY' | 'SELL'; type: 'LIMIT' | 'MARKET';
+  price: string | null; quantity: string; quoteQuantity: string | null; filledQuantity: string;
+  status: 'NEW' | 'OPEN' | 'PARTIALLY_FILLED' | 'FILLED' | 'CANCELLED' | 'REJECTED';
+  postOnly: boolean; ioc: boolean; rejectReason: string | null; createdAt: string; updatedAt: string;
+}
+export interface PlaceOrderResponse { orderId: string; status: 'PENDING' | OrderDto['status']; filledQuantity?: string; }
+export interface TradeDto { tradeId: string; market: string; price: string; quantity: string; side: 'BUY' | 'SELL'; role: 'MAKER' | 'TAKER'; fee: string; orderId: string; createdAt: string; }
+export interface BalanceDto { asset: string; available: string; locked: string; }
+export interface MarketDto {
+  symbol: string; baseAsset: string; quoteAsset: string; tickSize: string; lotSize: string; minNotional: string;
+  makerFeeBps: number; takerFeeBps: number; status: MarketStatus | 'ACTIVE' | 'HALTED' | 'DELISTED';
+}
+export interface WalletHistoryItem { type: 'DEPOSIT' | 'WITHDRAWAL'; id: string; asset: string; amount: string; status: string; createdAt: string; }
+export interface MoveFundsResponse { status: string; balance?: BalanceDto; depositId?: string; withdrawalId?: string; }

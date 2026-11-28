@@ -14,6 +14,23 @@ module.exports = {
   },
   overrides: [
     {
+      // Section 8.4: no float arithmetic on money in the web app. Amounts are strings and BigInt, converted only in lib/format.ts.
+      files: ['apps/web/src/**/*.ts', 'apps/web/src/**/*.tsx'],
+      excludedFiles: ['**/*.test.ts', '**/*.test.tsx'],
+      env: { browser: true, node: false },
+      rules: {
+        'no-restricted-globals': ['error', { name: 'parseFloat', message: 'Do not parse money with parseFloat; use parseInputToScaled from lib/format.' }],
+        'no-restricted-syntax': [
+          'error',
+          { selector: "CallExpression[callee.name='Number']", message: 'Do not use Number() in the web app; money is BigInt. Use lib/format.' },
+          { selector: "CallExpression[callee.name='parseFloat']", message: 'Do not parse money with parseFloat; use parseInputToScaled from lib/format.' },
+          { selector: "CallExpression[callee.name='parseInt']", message: 'Do not use parseInt on amounts; use parseInputToScaled from lib/format.' },
+          { selector: "CallExpression[callee.object.name='Number'][callee.property.name=/^(parseFloat|parseInt)$/]", message: 'Do not parse money with Number.parseFloat/parseInt.' },
+          { selector: "UnaryExpression[operator='+'][argument.type='Identifier']", message: 'Unary + converts to a float; do not use it on amounts.' },
+        ],
+      },
+    },
+    {
       // The engine's process() must be pure: no clock, randomness, I/O or environment access.
       files: ['apps/engine/src/engine/**/*.ts'],
       excludedFiles: ['**/*.test.ts'],

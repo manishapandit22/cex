@@ -156,6 +156,7 @@ describe('POST /auth/signin', () => {
     const { refresh, csrf, accessToken } = sessionFrom(response);
     expect(app.jwt.decode<{ sub: string; role: string }>(accessToken)).toMatchObject({ sub: user.id, role: 'USER' });
     expect(refresh).toMatchObject({ httpOnly: true, sameSite: 'Strict', path: '/api/v1/auth', maxAge: 7 * 86400 });
+    expect(csrf).toMatchObject({ path: '/' }); // readable by the web app's refresh call
     expect(refresh.secure).toBeFalsy();
     expect(csrf).toMatchObject({ sameSite: 'Strict' });
     expect(csrf.httpOnly).toBeFalsy();

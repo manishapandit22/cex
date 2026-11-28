@@ -11,7 +11,9 @@ function setSessionCookies(app: FastifyInstance, reply: FastifyReply, refreshTok
   const secure = app.gatewayConfig.NODE_ENV === 'production';
   const maxAge = Math.floor(parseDurationMs(app.gatewayConfig.REFRESH_TOKEN_TTL) / 1000);
   reply.setCookie(REFRESH_COOKIE, refreshToken, { httpOnly: true, secure, sameSite: 'strict', path: '/api/v1/auth', maxAge });
-  reply.setCookie(CSRF_COOKIE, csrfToken, { httpOnly: false, secure, sameSite: 'strict', path: '/api/v1/auth', maxAge });
+  // Path '/' so the web app can read it: document.cookie only shows cookies whose path covers the current page.
+  // It is a double-submit token, not a secret; the refresh cookie next to it stays limited to the auth routes.
+  reply.setCookie(CSRF_COOKIE, csrfToken, { httpOnly: false, secure, sameSite: 'strict', path: '/', maxAge });
 }
 
 function assertCsrf(cookie: string | undefined, header: string | undefined): void {
@@ -62,7 +64,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const refreshToken = request.cookies[REFRESH_COOKIE];
     if (refreshToken) await service.signOut(refreshToken);
     reply.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
-    reply.clearCookie(CSRF_COOKIE, { path: '/api/v1/auth' });
+    reply.clearCookie(CSRF_COOKIE, { path: '/' });
     return reply.code(204).send();
   });
 
@@ -71,7 +73,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/signout-all', { preHandler: requireAuth }, async (request, reply) => {
     await service.signOutAll(request.user.sub);
     reply.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
-    reply.clearCookie(CSRF_COOKIE, { path: '/api/v1/auth' });
+    reply.clearCookie(CSRF_COOKIE, { path: '/' });
     return reply.code(204).send();
   });
 }

@@ -10,11 +10,12 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "dev": "tsx watch apps/api-gateway/src/index.ts",
-    "lint": "eslint . --ext .ts --max-warnings=0",
+    "lint": "eslint . --ext .ts,.tsx --max-warnings=0",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
+    "@types/eslint": "^8.56.12",
     "@types/node": "^22.10.1",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
