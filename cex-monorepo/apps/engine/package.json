@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "tsx --env-file=../../.env src/main.ts"
+    "start": "tsx --env-file=../../.env src/main.ts",
+    "engine:verify": "tsx --env-file=../../.env src/cli.ts verify",
+    "engine:snapshot-now": "tsx --env-file=../../.env src/cli.ts snapshot-now"
   },
   "dependencies": {
     "@cex/config": "0.1.0",

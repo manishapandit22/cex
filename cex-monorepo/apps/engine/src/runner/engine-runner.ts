@@ -2,6 +2,7 @@ import type { ChainableCommander, Redis } from 'ioredis';
 import { GROUP, STREAM } from '@cex/types';
 import { processCommand, type EngineState } from '../engine/index.js';
 import { decodeCommand, encode, type StreamEntry } from './codec.js';
+import type { Persistence } from '../persistence/index.js';
 import { buildReply } from './reply.js';
 
 export interface RunnerLogger {
@@ -26,6 +27,8 @@ export interface RunnerOptions {
   /** Engine clock. Only the runner reads time; process() is given it. */
   now?: () => number;
   logger?: RunnerLogger;
+  /** Phase 10: journals every command before it is processed and snapshots. Without it the engine is memory-only. */
+  persistence?: Persistence;
 }
 
 type ReadResult = [stream: string, entries: StreamEntry[]][] | null;
@@ -50,6 +53,7 @@ export class EngineRunner {
   private readonly trimIntervalMs: number;
   private readonly now: () => number;
   private readonly log: RunnerLogger;
+  private readonly persistence: Persistence | undefined;
   private running = false;
   private loop: Promise<void> | null = null;
   private lastAckedId: string | null = null;
@@ -64,6 +68,7 @@ export class EngineRunner {
     this.trimIntervalMs = options.trimIntervalMs ?? 1000;
     this.now = options.now ?? Date.now;
     this.log = options.logger ?? silent;
+    this.persistence = options.persistence;
   }
 
   /**
@@ -145,6 +150,8 @@ export class EngineRunner {
       // An invariant violation throws out of process(). Whatever the batch completed before it is still
       // published and acknowledged, and the error then stops the engine.
       if (lastProcessed !== null) {
+        // Durable before acknowledged: the journal is synced (per ENGINE_FSYNC_MS) before the MULTI acks.
+        this.persistence?.commit(this.state);
         await this.commit(multi);
         this.lastAckedId = lastProcessed;
       }
@@ -159,7 +166,10 @@ export class EngineRunner {
       return;
     }
     const { command } = decoded;
-    const result = processCommand(this.state, command, { engineSeq: this.state.seq + 1n, now: this.now() });
+    // The journal record is written first and fixes the sequence number and clock this command is given.
+    const context = this.persistence?.record(this.state, command, id, this.now())
+      ?? { engineSeq: this.state.seq + 1n, now: this.now() };
+    const result = processCommand(this.state, command, context);
     const reply = buildReply(command, result.events, this.state.seq);
     // A duplicate sent by a client gets only the reply; its events went out the first time. A pending entry
     // being recovered was never committed, so its events go out now.
@@ -178,8 +188,7 @@ export class EngineRunner {
   }
 
   /**
-   * Step 6. Acknowledged commands are no longer needed (until Phase 10 adds the journal, acknowledgement is
-   * the durability point), and engine.events keeps a time window. Both trims are approximate (`~`), which
+   * Step 6. Acknowledged commands are no longer needed (the journal, when enabled, is the durability point), and engine.events keeps a time window. Both trims are approximate (`~`), which
    * lets Redis drop whole nodes cheaply; a few extra entries may remain.
    */
   private async trimIfDue(): Promise<void> {
