@@ -6,6 +6,7 @@ import { toOperations } from '../../../db-worker/src/project.js';
 import type { SendResult } from '../services/engine-client.js';
 import type { EngineSender } from '../services/order-service.js';
 import type { BalanceRow, MarketRow, OrderRow, TradeRow, TradingRepo } from '../services/trading-repo.js';
+import type { MoneyMove, WalletRepo, WithdrawalStatus } from '../services/wallet-repo.js';
 
 /**
  * The real engine and the real DB-worker projection, in one process and without Redis or Postgres: a command goes
@@ -93,4 +94,64 @@ export class MemoryTradingRepo implements TradingRepo {
       .map(([key, row]) => ({ asset: key.split('|')[1] as string, available: row.available, locked: row.locked }))
       .sort((a, b) => (a.asset < b.asset ? -1 : 1));
   }
+}
+
+/**
+ * A WalletRepo in memory. Markets are read from the engine, which is the authority in tests: by the time the service
+ * writes the row the engine has already applied the same change, so create and update only report what it holds.
+ */
+export class MemoryWalletRepo implements WalletRepo {
+  readonly assets = new Set(['USDT', 'SOL']);
+  readonly depositRows: MoneyMove[] = [];
+  readonly withdrawalRows: MoneyMove[] = [];
+  readonly audits: Array<{ actorId: string; action: string; meta: Record<string, unknown> }> = [];
+  private tick = 0;
+
+  constructor(private readonly engine: InProcessEngine) {}
+
+  async assetExists(symbol: string): Promise<boolean> { return this.assets.has(symbol); }
+
+  private row(r: { id: string; userId: string; asset: string; amount: bigint }, status: string): MoneyMove {
+    this.tick += 1;
+    return { ...r, status, createdAt: new Date(1_700_000_000_000 + this.tick * 1000) };
+  }
+
+  async createDeposit(r: { id: string; userId: string; asset: string; amount: bigint }): Promise<void> { this.depositRows.push(this.row(r, 'COMPLETED')); }
+  async deleteDeposit(id: string): Promise<void> {
+    const at = this.depositRows.findIndex((d) => d.id === id);
+    if (at >= 0) this.depositRows.splice(at, 1);
+  }
+  async createWithdrawal(r: { id: string; userId: string; asset: string; amount: bigint }): Promise<void> { this.withdrawalRows.push(this.row(r, 'PENDING')); }
+  async findWithdrawal(id: string): Promise<MoneyMove | null> { return this.withdrawalRows.find((w) => w.id === id) ?? null; }
+  async transitionWithdrawal(id: string, from: WithdrawalStatus[], to: WithdrawalStatus): Promise<boolean> {
+    const row = this.withdrawalRows.find((w) => w.id === id);
+    if (!row || !from.includes(row.status as WithdrawalStatus)) return false;
+    row.status = to;
+    return true;
+  }
+
+  private page(rows: MoneyMove[], userId: string, before: { at: Date; id: string } | undefined, limit: number): MoneyMove[] {
+    return rows.filter((r) => r.userId === userId
+      && (!before || r.createdAt < before.at || (r.createdAt.getTime() === before.at.getTime() && r.id < before.id)))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1)).slice(0, limit);
+  }
+  async deposits(userId: string, before: { at: Date; id: string } | undefined, limit: number): Promise<MoneyMove[]> { return this.page(this.depositRows, userId, before, limit); }
+  async withdrawals(userId: string, before: { at: Date; id: string } | undefined, limit: number): Promise<MoneyMove[]> { return this.page(this.withdrawalRows, userId, before, limit); }
+
+  async findMarket(symbol: string): Promise<MarketRow | null> {
+    const m = this.engine.state.markets.get(symbol);
+    return m ? { ...m.config, status: m.config.status as string } : null;
+  }
+  async createMarket(): Promise<void> {}
+  async updateMarket(symbol: string): Promise<MarketRow> { return (await this.findMarket(symbol))!; }
+
+  async feeTotals(): Promise<Array<{ asset: string; total: bigint }>> {
+    const totals = new Map<string, bigint>();
+    for (const entry of this.engine.store.ledger.values()) {
+      if (entry.userId === 'system:fees') totals.set(entry.asset as string, (totals.get(entry.asset as string) ?? 0n) + entry.delta);
+    }
+    return [...totals].map(([asset, total]) => ({ asset, total })).sort((a, b) => (a.asset < b.asset ? -1 : 1));
+  }
+
+  async audit(entry: { actorId: string; action: string; meta: Record<string, unknown> }): Promise<void> { this.audits.push(entry); }
 }

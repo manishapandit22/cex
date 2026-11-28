@@ -16,10 +16,14 @@ import { RouteRegistry } from './openapi.js';
 import { authRoutes } from './routes/auth.js';
 import { documentAuthRoutes } from './routes/docs.js';
 import { tradingRoutes } from './routes/trading.js';
+import { walletRoutes } from './routes/wallet.js';
+import { AdminService } from './services/admin-service.js';
 import { EngineClient } from './services/engine-client.js';
 import { MarketConfigCache } from './services/market-config-cache.js';
 import { OrderService, type EngineSender } from './services/order-service.js';
 import { PrismaTradingRepo, type TradingRepo } from './services/trading-repo.js';
+import { PrismaWalletRepo, type WalletRepo } from './services/wallet-repo.js';
+import { WalletService } from './services/wallet-service.js';
 import { withinLimit } from './util/rate-limit.js';
 
 declare module 'fastify' {
@@ -44,6 +48,7 @@ export interface GatewayDependencies {
   /** Sends commands to the engine. The trading routes exist only when this is given. */
   engine?: EngineSender;
   repo?: TradingRepo;
+  walletRepo?: WalletRepo;
   logger?: GatewayLogger;
 }
 
@@ -106,6 +111,10 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
     app.decorate('marketConfig', markets);
     const orders = new OrderService({ engine: dependencies.engine, repo, markets, redis });
     tradingRoutes(app, { registry, orders, repo, markets });
+    const walletRepo = dependencies.walletRepo ?? new PrismaWalletRepo(app.prisma);
+    const wallet = new WalletService({ engine: dependencies.engine, repo: walletRepo, redis, depositMax: BigInt(config.DEV_DEPOSIT_MAX) });
+    const admin = new AdminService({ engine: dependencies.engine, repo: walletRepo, markets });
+    walletRoutes(app, { registry, wallet, admin });
   }
   if (process.env.NODE_ENV !== 'production') app.get('/docs', async () => registry.document());
   app.get('/api/v1/admin/test', { preHandler: requireRole('ADMIN') }, async () => ({ ok: true }));

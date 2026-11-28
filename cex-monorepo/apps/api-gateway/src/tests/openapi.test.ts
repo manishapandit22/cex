@@ -31,9 +31,6 @@ const SECTION_6_1: Array<[method: string, path: string]> = [
 /** Not built yet. When one is built it must be documented and removed from this list, or the test below fails. */
 const NOT_YET_BUILT: Array<[string, string]> = [
   ['get', '/depth'], ['get', '/trades'], ['get', '/klines'], ['get', '/ticker'], // Phase 12 step 7, gateway public reads
-  ['post', '/wallet/deposit'], ['post', '/wallet/withdraw'], ['get', '/wallet/history'], // Phase 14
-  ['post', '/admin/markets'], ['patch', '/admin/markets'], ['post', '/admin/markets/{symbol}/halt'], ['post', '/admin/markets/{symbol}/resume'],
-  ['post', '/admin/withdrawals/{id}/approve'], ['post', '/admin/withdrawals/{id}/reject'], ['get', '/admin/fees'],
 ];
 
 let app: FastifyInstance | undefined;
