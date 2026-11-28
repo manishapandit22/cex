@@ -15,6 +15,7 @@ import { requireRole } from './middleware/auth.js';
 import { RouteRegistry } from './openapi.js';
 import { authRoutes } from './routes/auth.js';
 import { documentAuthRoutes } from './routes/docs.js';
+import { marketRoutes } from './routes/market.js';
 import { tradingRoutes } from './routes/trading.js';
 import { walletRoutes } from './routes/wallet.js';
 import { AdminService } from './services/admin-service.js';
@@ -111,6 +112,7 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
     app.decorate('marketConfig', markets);
     const orders = new OrderService({ engine: dependencies.engine, repo, markets, redis });
     tradingRoutes(app, { registry, orders, repo, markets });
+    marketRoutes(app, { registry, repo, markets, redis });
     const walletRepo = dependencies.walletRepo ?? new PrismaWalletRepo(app.prisma);
     const wallet = new WalletService({ engine: dependencies.engine, repo: walletRepo, redis, depositMax: BigInt(config.DEV_DEPOSIT_MAX) });
     const admin = new AdminService({ engine: dependencies.engine, repo: walletRepo, markets });

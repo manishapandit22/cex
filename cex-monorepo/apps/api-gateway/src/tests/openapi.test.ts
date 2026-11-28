@@ -29,9 +29,7 @@ const SECTION_6_1: Array<[method: string, path: string]> = [
 ];
 
 /** Not built yet. When one is built it must be documented and removed from this list, or the test below fails. */
-const NOT_YET_BUILT: Array<[string, string]> = [
-  ['get', '/depth'], ['get', '/trades'], ['get', '/klines'], ['get', '/ticker'], // Phase 12 step 7, gateway public reads
-];
+const NOT_YET_BUILT: Array<[string, string]> = [];
 
 let app: FastifyInstance | undefined;
 afterEach(async () => { await app?.close(); app = undefined; });

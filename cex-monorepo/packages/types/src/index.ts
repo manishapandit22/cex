@@ -90,3 +90,5 @@ export interface MarketDto {
 }
 export interface WalletHistoryItem { type: 'DEPOSIT' | 'WITHDRAWAL'; id: string; asset: string; amount: string; status: string; createdAt: string; }
 export interface MoveFundsResponse { status: string; balance?: BalanceDto; depositId?: string; withdrawalId?: string; }
+export interface KlineDto { t: number; o: string; h: string; l: string; c: string; v: string; }
+export interface PublicTradeDto { tradeId: string; price: string; quantity: string; /** The taker's side. */ side: 'BUY' | 'SELL'; time: number; }

@@ -52,6 +52,11 @@ export interface BalanceRow {
   locked: bigint;
 }
 
+export interface PublicTradeRow { engineSeq: bigint; createdAt: Date; price: bigint; quantity: bigint; takerSide: string; }
+
+/** One candle. `t` is the open time in ms, a multiple of the interval; all amounts are scaled. */
+export interface KlineRow { t: number; o: bigint; h: bigint; l: bigint; c: bigint; v: bigint; }
+
 export const OPEN_STATUSES = ['NEW', 'OPEN', 'PARTIALLY_FILLED'] as const;
 export const FINISHED_STATUSES = ['FILLED', 'CANCELLED', 'REJECTED'] as const;
 
@@ -69,6 +74,10 @@ export interface TradingRepo {
   orderHistory(userId: string, query: { market: string | undefined; before: string | undefined; limit: number }): Promise<OrderRow[]>;
   myTrades(userId: string, query: { market: string | undefined; before: bigint | undefined; limit: number }): Promise<TradeRow[]>;
   balances(userId: string): Promise<BalanceRow[]>;
+  /** Newest first. */
+  recentTrades(market: string, limit: number): Promise<PublicTradeRow[]>;
+  /** Candles for a market, oldest first, at most `limit` of the most recent. Intervals with no trades have no candle. */
+  klines(market: string, intervalMs: number, limit: number): Promise<KlineRow[]>;
 }
 
 export class PrismaTradingRepo implements TradingRepo {
@@ -112,6 +121,31 @@ export class PrismaTradingRepo implements TradingRepo {
       orderBy: { engineSeq: 'desc' },
       take: query.limit,
     });
+  }
+
+  recentTrades(market: string, limit: number): Promise<PublicTradeRow[]> {
+    return this.prisma.trade.findMany({
+      where: { market }, orderBy: { engineSeq: 'desc' }, take: limit,
+      select: { engineSeq: true, createdAt: true, price: true, quantity: true, takerSide: true },
+    });
+  }
+
+  async klines(market: string, intervalMs: number, limit: number): Promise<KlineRow[]> {
+    // Bucket by integer division of the epoch milliseconds, so candles align to UTC like the live ones.
+    // Open and close are the first and last trade by engine sequence; amounts come back as text to stay exact.
+    const rows = await this.prisma.$queryRaw<Array<{ t: bigint; o: string; h: string; l: string; c: string; v: string }>>`
+      SELECT (floor(extract(epoch FROM "createdAt") * 1000 / ${intervalMs}::bigint) * ${intervalMs}::bigint)::bigint AS t,
+             (array_agg("price" ORDER BY "engineSeq" ASC))[1]::text AS o,
+             max("price")::text AS h,
+             min("price")::text AS l,
+             (array_agg("price" ORDER BY "engineSeq" DESC))[1]::text AS c,
+             sum("quantity")::text AS v
+      FROM "Trade"
+      WHERE "market" = ${market}
+      GROUP BY 1
+      ORDER BY 1 DESC
+      LIMIT ${limit}::int`;
+    return rows.reverse().map((row) => ({ t: Number(row.t), o: BigInt(row.o), h: BigInt(row.h), l: BigInt(row.l), c: BigInt(row.c), v: BigInt(row.v) }));
   }
 
   async balances(userId: string): Promise<BalanceRow[]> {

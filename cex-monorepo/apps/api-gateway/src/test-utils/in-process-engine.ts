@@ -5,7 +5,7 @@ import { MemoryStore } from '../../../db-worker/src/store.js';
 import { toOperations } from '../../../db-worker/src/project.js';
 import type { SendResult } from '../services/engine-client.js';
 import type { EngineSender } from '../services/order-service.js';
-import type { BalanceRow, MarketRow, OrderRow, TradeRow, TradingRepo } from '../services/trading-repo.js';
+import type { BalanceRow, KlineRow, MarketRow, OrderRow, PublicTradeRow, TradeRow, TradingRepo } from '../services/trading-repo.js';
 import type { MoneyMove, WalletRepo, WithdrawalStatus } from '../services/wallet-repo.js';
 
 /**
@@ -86,6 +86,34 @@ export class MemoryTradingRepo implements TradingRepo {
         && (q.before === undefined || t.engineSeq < q.before))
       .sort((a, b) => (a.engineSeq < b.engineSeq ? 1 : -1))
       .slice(0, q.limit);
+  }
+
+  private marketTrades(market: string): Array<{ engineSeq: bigint; at: number; price: bigint; quantity: bigint; takerSide: string }> {
+    return [...this.engine.store.trades.values()]
+      .filter((t) => t.market === market)
+      .map((t) => ({ engineSeq: t.engineSeq as bigint, at: t.at as number, price: t.price as bigint, quantity: t.quantity as bigint, takerSide: t.takerSide as string }))
+      .sort((a, b) => (a.engineSeq < b.engineSeq ? -1 : 1));
+  }
+
+  async recentTrades(market: string, limit: number): Promise<PublicTradeRow[]> {
+    return this.marketTrades(market).reverse().slice(0, limit)
+      .map((t) => ({ engineSeq: t.engineSeq, createdAt: new Date(t.at), price: t.price, quantity: t.quantity, takerSide: t.takerSide }));
+  }
+
+  async klines(market: string, intervalMs: number, limit: number): Promise<KlineRow[]> {
+    const candles = new Map<number, KlineRow>();
+    for (const t of this.marketTrades(market)) {
+      const start = Math.floor(t.at / intervalMs) * intervalMs;
+      const candle = candles.get(start);
+      if (!candle) candles.set(start, { t: start, o: t.price, h: t.price, l: t.price, c: t.price, v: t.quantity });
+      else {
+        if (t.price > candle.h) candle.h = t.price;
+        if (t.price < candle.l) candle.l = t.price;
+        candle.c = t.price;
+        candle.v += t.quantity;
+      }
+    }
+    return [...candles.values()].sort((a, b) => a.t - b.t).slice(-limit);
   }
 
   async balances(userId: string): Promise<BalanceRow[]> {
