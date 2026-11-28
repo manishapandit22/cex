@@ -33,6 +33,19 @@ export const pageQuery = z.object({
 }).strict();
 export type PageQuery = z.infer<typeof pageQuery>;
 
+const instant = z.string().datetime({ offset: true });
+const side = z.enum(['BUY', 'SELL']);
+
+/** Order history filters (Phase 17): market, side, final status, and a creation-time range (inclusive). */
+export const orderHistoryQuery = pageQuery.extend({
+  side: side.optional(),
+  status: z.enum(['FILLED', 'CANCELLED', 'REJECTED']).optional(),
+  from: instant.optional(),
+  to: instant.optional(),
+});
+/** Own-trade filters: `side` is the user's side of the trade. */
+export const myTradesQuery = pageQuery.extend({ side: side.optional(), from: instant.optional(), to: instant.optional() });
+
 // ----- responses (documented in OpenAPI; money is always a string) -----
 
 const money = z.string().regex(/^\d+$/);

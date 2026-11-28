@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../errors/app-error.js';
 import type { RouteRegistry } from '../openapi.js';
 import {
-  balanceDto, cancelQuery, marketDto, openOrdersQuery, orderDto, orderIdParams, pageQuery, paged, placeOrderResponse,
+  balanceDto, cancelQuery, marketDto, myTradesQuery, openOrdersQuery, orderDto, orderHistoryQuery, orderIdParams, paged, placeOrderResponse,
   placeOrderSchema, tradeDto,
 } from '../schemas/trading.js';
 import type { MarketConfigCache } from '../services/market-config-cache.js';
@@ -54,6 +54,7 @@ function page<T>(rows: T[], limit: number, key: (row: T) => string): { items: T[
 }
 
 const userId = (request: FastifyRequest): string => request.user.sub;
+const toDate = (value: string | undefined): Date | undefined => (value === undefined ? undefined : new Date(value));
 
 export function tradingRoutes(app: FastifyInstance, deps: TradingRouteDeps): void {
   const { registry, orders, repo, markets } = deps;
@@ -110,23 +111,26 @@ export function tradingRoutes(app: FastifyInstance, deps: TradingRouteDeps): voi
   });
 
   registry.define(app, {
-    method: 'get', path: '/api/v1/orders/history', summary: 'Finished orders', tags: ['orders'], auth: 'jwt', query: pageQuery,
+    method: 'get', path: '/api/v1/orders/history', summary: 'Finished orders', tags: ['orders'], auth: 'jwt', query: orderHistoryQuery,
     responses: { 200: { description: 'A page of filled, cancelled and rejected orders, newest first', schema: paged(orderDto, 'orders') } },
   }, async (request) => {
-    const query = pageQuery.parse(request.query);
-    const rows = await repo.orderHistory(userId(request), { market: query.market, before: decodeCursor(query.cursor), limit: query.limit + 1 });
+    const query = orderHistoryQuery.parse(request.query);
+    const rows = await repo.orderHistory(userId(request), {
+      market: query.market, side: query.side, status: query.status, from: toDate(query.from), to: toDate(query.to),
+      before: decodeCursor(query.cursor), limit: query.limit + 1,
+    });
     const { items, nextCursor } = page(rows, query.limit, (row) => row.id);
     return { orders: items.map(toOrder), nextCursor };
   });
 
   registry.define(app, {
-    method: 'get', path: '/api/v1/trades/mine', summary: 'Own trades', tags: ['trades'], auth: 'jwt', query: pageQuery,
+    method: 'get', path: '/api/v1/trades/mine', summary: 'Own trades', tags: ['trades'], auth: 'jwt', query: myTradesQuery,
     responses: { 200: { description: 'A page of trades, newest first', schema: paged(tradeDto, 'trades') } },
   }, async (request) => {
-    const query = pageQuery.parse(request.query);
+    const query = myTradesQuery.parse(request.query);
     const cursor = decodeCursor(query.cursor);
     const rows = await repo.myTrades(userId(request), {
-      market: query.market, before: cursor === undefined ? undefined : BigInt(cursor), limit: query.limit + 1,
+      market: query.market, side: query.side, from: toDate(query.from), to: toDate(query.to), before: cursor === undefined ? undefined : BigInt(cursor), limit: query.limit + 1,
     });
     const { items, nextCursor } = page(rows, query.limit, (row) => row.engineSeq.toString());
     return { trades: items.map((row) => toTrade(row, userId(request))), nextCursor };

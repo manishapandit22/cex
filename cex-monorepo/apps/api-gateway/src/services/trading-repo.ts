@@ -57,6 +57,9 @@ export interface PublicTradeRow { engineSeq: bigint; createdAt: Date; price: big
 /** One candle. `t` is the open time in ms, a multiple of the interval; all amounts are scaled. */
 export interface KlineRow { t: number; o: bigint; h: bigint; l: bigint; c: bigint; v: bigint; }
 
+/** Filters shared by the finished-order and own-trade lists. `from` and `to` are inclusive. */
+export interface HistoryFilter { market: string | undefined; side: string | undefined; from: Date | undefined; to: Date | undefined; }
+
 export const OPEN_STATUSES = ['NEW', 'OPEN', 'PARTIALLY_FILLED'] as const;
 export const FINISHED_STATUSES = ['FILLED', 'CANCELLED', 'REJECTED'] as const;
 
@@ -71,8 +74,8 @@ export interface TradingRepo {
   markets(): Promise<MarketRow[]>;
   findOrder(orderId: string): Promise<OrderRow | null>;
   openOrders(userId: string, market: string | undefined): Promise<OrderRow[]>;
-  orderHistory(userId: string, query: { market: string | undefined; before: string | undefined; limit: number }): Promise<OrderRow[]>;
-  myTrades(userId: string, query: { market: string | undefined; before: bigint | undefined; limit: number }): Promise<TradeRow[]>;
+  orderHistory(userId: string, query: HistoryFilter & { before: string | undefined; limit: number; status: string | undefined }): Promise<OrderRow[]>;
+  myTrades(userId: string, query: HistoryFilter & { before: bigint | undefined; limit: number }): Promise<TradeRow[]>;
   balances(userId: string): Promise<BalanceRow[]>;
   /** Newest first. */
   recentTrades(market: string, limit: number): Promise<PublicTradeRow[]>;
@@ -99,11 +102,14 @@ export class PrismaTradingRepo implements TradingRepo {
     });
   }
 
-  orderHistory(userId: string, query: { market: string | undefined; before: string | undefined; limit: number }): Promise<OrderRow[]> {
+  orderHistory(userId: string, query: HistoryFilter & { before: string | undefined; limit: number; status: string | undefined }): Promise<OrderRow[]> {
     return this.prisma.order.findMany({
       where: {
-        userId, status: { in: [...FINISHED_STATUSES] },
+        userId,
+        status: query.status ? (query.status as never) : { in: [...FINISHED_STATUSES] },
         ...(query.market ? { market: query.market } : {}),
+        ...(query.side ? { side: query.side as never } : {}),
+        ...(query.from || query.to ? { createdAt: { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) } } : {}),
         ...(query.before ? { id: { lt: query.before } } : {}),
       },
       orderBy: { id: 'desc' },
@@ -111,12 +117,19 @@ export class PrismaTradingRepo implements TradingRepo {
     });
   }
 
-  myTrades(userId: string, query: { market: string | undefined; before: bigint | undefined; limit: number }): Promise<TradeRow[]> {
+  myTrades(userId: string, query: HistoryFilter & { before: bigint | undefined; limit: number }): Promise<TradeRow[]> {
+    const opposite = query.side === 'BUY' ? 'SELL' : 'BUY';
     return this.prisma.trade.findMany({
       where: {
-        OR: [{ makerUserId: userId }, { takerUserId: userId }],
-        ...(query.market ? { market: query.market } : {}),
-        ...(query.before === undefined ? {} : { engineSeq: { lt: query.before } }),
+        AND: [
+          // The user's side: the taker's side when they took, the opposite when they made.
+          query.side
+            ? { OR: [{ takerUserId: userId, takerSide: query.side as never }, { makerUserId: userId, takerSide: opposite as never }] }
+            : { OR: [{ makerUserId: userId }, { takerUserId: userId }] },
+          ...(query.market ? [{ market: query.market }] : []),
+          ...(query.from || query.to ? [{ createdAt: { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) } }] : []),
+          ...(query.before === undefined ? [] : [{ engineSeq: { lt: query.before } }]),
+        ],
       },
       orderBy: { engineSeq: 'desc' },
       take: query.limit,

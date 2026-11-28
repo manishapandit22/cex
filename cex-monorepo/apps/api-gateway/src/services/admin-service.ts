@@ -6,7 +6,7 @@ import type { createMarketSchema, updateMarketSchema } from '../schemas/wallet.j
 import type { MarketConfigCache } from './market-config-cache.js';
 import type { EngineSender } from './order-service.js';
 import type { MarketRow } from './trading-repo.js';
-import type { WalletRepo } from './wallet-repo.js';
+import type { WalletRepo, WithdrawalStatus } from './wallet-repo.js';
 
 export interface AdminServiceDeps {
   engine: EngineSender;
@@ -110,6 +110,18 @@ export class AdminService {
       before: { status: statusBefore }, after: { status: decision === 'approve' ? (pending ? 'APPROVED' : 'COMPLETED') : 'REJECTED' },
     });
     return { ok: true, pending };
+  }
+
+  async withdrawals(status: WithdrawalStatus, limit: number): Promise<Array<Record<string, unknown>>> {
+    return (await this.deps.repo.withdrawalQueue(status, limit)).map((row) => ({
+      id: row.id, userId: row.userId, email: row.email, asset: row.asset, amount: row.amount.toString(), status: row.status, createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  async recentAudit(limit: number): Promise<Array<Record<string, unknown>>> {
+    return (await this.deps.repo.recentAudit(limit)).map((row) => ({
+      id: row.id, actorId: row.actorId, action: row.action, meta: row.meta, createdAt: row.createdAt.toISOString(),
+    }));
   }
 
   async fees(): Promise<Array<{ asset: string; total: string }>> {

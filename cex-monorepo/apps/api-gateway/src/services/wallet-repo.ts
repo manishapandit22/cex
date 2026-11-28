@@ -12,6 +12,9 @@ export interface MoneyMove {
   createdAt: Date;
 }
 
+export interface QueuedWithdrawal extends MoneyMove { email: string | null; }
+export interface AuditRow { id: string; actorId: string | null; action: string; meta: unknown; createdAt: Date; }
+
 /** The Postgres side of wallet and admin operations. */
 export interface WalletRepo {
   assetExists(symbol: string): Promise<boolean>;
@@ -26,6 +29,10 @@ export interface WalletRepo {
   findMarket(symbol: string): Promise<MarketRow | null>;
   createMarket(market: MarketRow): Promise<void>;
   updateMarket(symbol: string, changes: Partial<Omit<MarketRow, 'symbol'>>): Promise<MarketRow>;
+  /** Withdrawals in a state, oldest first (the order an operator works through them). */
+  withdrawalQueue(status: WithdrawalStatus, limit: number): Promise<QueuedWithdrawal[]>;
+  /** Newest first. */
+  recentAudit(limit: number): Promise<AuditRow[]>;
   /** Total of FEE ledger entries credited to the fee account, per asset. */
   feeTotals(): Promise<Array<{ asset: string; total: bigint }>>;
   audit(entry: { actorId: string; action: string; meta: Record<string, unknown> }): Promise<void>;
@@ -76,6 +83,17 @@ export class PrismaWalletRepo implements WalletRepo {
 
   withdrawals(userId: string, before: { at: Date; id: string } | undefined, limit: number): Promise<MoneyMove[]> {
     return this.prisma.withdrawal.findMany({ where: { userId, ...this.page(before) }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit });
+  }
+
+  async withdrawalQueue(status: WithdrawalStatus, limit: number): Promise<QueuedWithdrawal[]> {
+    const rows = await this.prisma.withdrawal.findMany({
+      where: { status }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: limit, include: { user: { select: { email: true } } },
+    });
+    return rows.map(({ user, ...row }) => ({ ...row, email: user.email }));
+  }
+
+  recentAudit(limit: number): Promise<AuditRow[]> {
+    return this.prisma.auditLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit });
   }
 
   findMarket(symbol: string): Promise<MarketRow | null> {

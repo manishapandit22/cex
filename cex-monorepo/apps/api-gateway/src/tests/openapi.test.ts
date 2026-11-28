@@ -26,6 +26,8 @@ const SECTION_6_1: Array<[method: string, path: string]> = [
   ['post', '/wallet/deposit'], ['post', '/wallet/withdraw'], ['get', '/wallet/history'],
   ['post', '/admin/markets'], ['patch', '/admin/markets'], ['post', '/admin/markets/{symbol}/halt'], ['post', '/admin/markets/{symbol}/resume'],
   ['post', '/admin/withdrawals/{id}/approve'], ['post', '/admin/withdrawals/{id}/reject'], ['get', '/admin/fees'],
+  // Added for the admin console (Phase 17 step 4): the queue to work through and the log of what was done.
+  ['get', '/admin/withdrawals'], ['get', '/admin/audit'],
 ];
 
 /** Not built yet. When one is built it must be documented and removed from this list, or the test below fails. */
@@ -97,7 +99,7 @@ describe('OpenAPI document', () => {
       expect.objectContaining({ name: 'orderId', in: 'path', required: true }),
       expect.objectContaining({ name: 'market', in: 'query', required: false }),
     ]));
-    expect(paths['/orders/history']!.get!.parameters.map((p) => p.name).sort()).toEqual(['cursor', 'limit', 'market']);
+    expect(paths['/orders/history']!.get!.parameters.map((p) => p.name).sort()).toEqual(['cursor', 'from', 'limit', 'market', 'side', 'status', 'to']);
     expect(paths['/markets']!.get!.security).toBeUndefined();
     expect(paths['/healthz']!.get!.security).toBeUndefined();
     expect(paths['/balances']!.get!.security).toEqual([{ bearerAuth: [] }]);

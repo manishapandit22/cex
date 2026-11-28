@@ -240,6 +240,60 @@ describe('order lifecycle', () => {
   });
 });
 
+describe('history filters', () => {
+  async function seed(): Promise<{ sellId: string; buyId: string }> {
+    await order(ALICE, limit('SELL', '120', '1')); // rests, then is cancelled
+    const sellId = (await get('/api/v1/orders/open')).json().orders[0].orderId as string;
+    await app.inject({ method: 'DELETE', url: `/api/v1/order/${sellId}`, headers: as(ALICE) });
+    const buyId = (await order(ALICE, limit('BUY', '90', '1'))).json().orderId as string;
+    await app.inject({ method: 'DELETE', url: `/api/v1/order/${buyId}`, headers: as(ALICE) });
+    await order(ALICE, limit('SELL', '100', '1')); // fills against Bob
+    await order(BOB, limit('BUY', '100', '1'));
+    return { sellId, buyId };
+  }
+  const ids = (response: { json(): { orders: Array<{ orderId: string }> } }): string[] => response.json().orders.map((o) => o.orderId);
+
+  it('filters finished orders by side, status and market, and they combine', async () => {
+    const { sellId, buyId } = await seed();
+    expect(ids(await get('/api/v1/orders/history?side=SELL&status=CANCELLED'))).toEqual([sellId]);
+    expect(ids(await get('/api/v1/orders/history?side=BUY&status=CANCELLED'))).toEqual([buyId]);
+    expect((await get('/api/v1/orders/history?status=FILLED')).json().orders).toHaveLength(1);
+    expect((await get('/api/v1/orders/history')).json().orders).toHaveLength(3);
+    expect((await get('/api/v1/orders/history?market=ETH_USDT')).json().orders).toEqual([]);
+    expect((await get(`/api/v1/orders/history?market=${SOL}&side=SELL`)).json().orders).toHaveLength(2);
+  });
+
+  it('filters by creation time, inclusive at both ends, and the cursor still pages through a filtered list', async () => {
+    await seed();
+    const inside = '/api/v1/orders/history?from=2023-11-14T22:13:00.000Z&to=2023-11-14T22:14:00.000Z';
+    expect((await get(inside)).json().orders).toHaveLength(3);
+    expect((await get('/api/v1/orders/history?from=2024-01-01T00:00:00.000Z')).json().orders).toEqual([]);
+    expect((await get('/api/v1/orders/history?to=2023-01-01T00:00:00.000Z')).json().orders).toEqual([]);
+    const first = (await get(`${inside}&limit=2`)).json();
+    expect(first.orders).toHaveLength(2);
+    const second = (await get(`${inside}&limit=2&cursor=${first.nextCursor}`)).json();
+    expect(second.orders).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it('filters own trades by the user\'s side and by time', async () => {
+    await seed();
+    expect((await get('/api/v1/trades/mine?side=SELL')).json().trades).toHaveLength(1); // Alice sold (as maker)
+    expect((await get('/api/v1/trades/mine?side=BUY')).json().trades).toEqual([]);
+    expect((await get('/api/v1/trades/mine?side=BUY', BOB)).json().trades).toHaveLength(1); // Bob bought (as taker)
+    expect((await get('/api/v1/trades/mine?side=SELL', BOB)).json().trades).toEqual([]);
+    expect((await get('/api/v1/trades/mine?from=2024-01-01T00:00:00.000Z')).json().trades).toEqual([]);
+    expect((await get('/api/v1/trades/mine?from=2023-11-14T22:13:00.000Z&to=2023-11-14T22:14:00.000Z')).json().trades).toHaveLength(1);
+  });
+
+  it('refuses values it cannot filter on', async () => {
+    for (const query of ['status=OPEN', 'status=NOPE', 'side=UP', 'from=yesterday', 'to=2023-11-14', 'from=']) {
+      expect((await get(`/api/v1/orders/history?${query}`)).statusCode, query).toBe(400);
+    }
+    expect((await get('/api/v1/trades/mine?status=FILLED')).statusCode).toBe(400); // not a trade filter
+  });
+});
+
 describe('pagination', () => {
   it('pages order history newest first with an opaque cursor, and refuses a bad one', async () => {
     const ids: string[] = [];

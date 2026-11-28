@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { RouteRegistry } from '../openapi.js';
 import {
-  adminResult, createMarketSchema, depositResponse, feesResponse, historyItem, historyQuery, idParams, moveFundsSchema,
+  adminResult, auditEntry, auditQuery, createMarketSchema, queueQuery, queuedWithdrawal, depositResponse, feesResponse, historyItem, historyQuery, idParams, moveFundsSchema,
   symbolParams, updateMarketSchema, withdrawResponse,
 } from '../schemas/wallet.js';
 import { paged } from '../schemas/trading.js';
@@ -64,6 +64,19 @@ export function walletRoutes(app: FastifyInstance, { registry, wallet, admin }: 
       responses: { 200: { description: 'Done', schema: result }, 404: { description: 'No such withdrawal' }, 409: { description: 'Not pending' } },
     }, async (request) => admin.decideWithdrawal(user(request), idParams.parse(request.params).id, action));
   }
+
+  registry.define(app, {
+    method: 'get', path: '/api/v1/admin/withdrawals', summary: 'Withdrawal queue', tags: ['admin'], auth: 'admin', query: queueQuery,
+    responses: { 200: { description: 'Withdrawals in a state (pending by default), oldest first', schema: z.object({ withdrawals: z.array(queuedWithdrawal) }) } },
+  }, async (request) => {
+    const { status, limit } = queueQuery.parse(request.query);
+    return { withdrawals: await admin.withdrawals(status, limit) };
+  });
+
+  registry.define(app, {
+    method: 'get', path: '/api/v1/admin/audit', summary: 'Recent audit log', tags: ['admin'], auth: 'admin', query: auditQuery,
+    responses: { 200: { description: 'Newest first', schema: z.object({ entries: z.array(auditEntry) }) } },
+  }, async (request) => ({ entries: await admin.recentAudit(auditQuery.parse(request.query).limit) }));
 
   registry.define(app, {
     method: 'get', path: '/api/v1/admin/fees', summary: 'Fee account totals', tags: ['admin'], auth: 'admin',

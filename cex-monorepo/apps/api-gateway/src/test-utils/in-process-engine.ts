@@ -5,8 +5,8 @@ import { MemoryStore } from '../../../db-worker/src/store.js';
 import { toOperations } from '../../../db-worker/src/project.js';
 import type { SendResult } from '../services/engine-client.js';
 import type { EngineSender } from '../services/order-service.js';
-import type { BalanceRow, KlineRow, MarketRow, OrderRow, PublicTradeRow, TradeRow, TradingRepo } from '../services/trading-repo.js';
-import type { MoneyMove, WalletRepo, WithdrawalStatus } from '../services/wallet-repo.js';
+import type { BalanceRow, HistoryFilter, KlineRow, MarketRow, OrderRow, PublicTradeRow, TradeRow, TradingRepo } from '../services/trading-repo.js';
+import type { AuditRow, MoneyMove, QueuedWithdrawal, WalletRepo, WithdrawalStatus } from '../services/wallet-repo.js';
 
 /**
  * The real engine and the real DB-worker projection, in one process and without Redis or Postgres: a command goes
@@ -47,12 +47,11 @@ export class MemoryTradingRepo implements TradingRepo {
   }
 
   private orders(): OrderRow[] {
-    const epoch = new Date(1_700_000_000_000);
     return [...this.engine.store.orders.values()].map((o) => ({
       id: o.id, clientOrderId: (o.clientOrderId as string | null) ?? null, userId: o.userId, market: o.market as string,
       side: o.side as string, type: o.type as string, price: (o.price as bigint | null) ?? null, quantity: o.quantity as bigint,
       quoteQuantity: (o.quoteQuantity as bigint | null) ?? null, filledQuantity: o.filledQuantity, status: o.status,
-      postOnly: o.postOnly as boolean, ioc: o.ioc as boolean, rejectReason: o.rejectReason, createdAt: epoch, updatedAt: epoch,
+      postOnly: o.postOnly as boolean, ioc: o.ioc as boolean, rejectReason: o.rejectReason, createdAt: new Date(o.at as number), updatedAt: new Date(o.at as number),
     }));
   }
 
@@ -66,23 +65,29 @@ export class MemoryTradingRepo implements TradingRepo {
       .sort((a, b) => (a.id < b.id ? 1 : -1));
   }
 
-  async orderHistory(userId: string, q: { market: string | undefined; before: string | undefined; limit: number }): Promise<OrderRow[]> {
+  private inRange(at: Date, q: HistoryFilter): boolean {
+    return (!q.from || at >= q.from) && (!q.to || at <= q.to);
+  }
+
+  async orderHistory(userId: string, q: HistoryFilter & { before: string | undefined; limit: number; status: string | undefined }): Promise<OrderRow[]> {
     return this.orders()
-      .filter((o) => o.userId === userId && ['FILLED', 'CANCELLED', 'REJECTED'].includes(o.status)
-        && (!q.market || o.market === q.market) && (q.before === undefined || o.id < q.before))
+      .filter((o) => o.userId === userId && (q.status ? o.status === q.status : ['FILLED', 'CANCELLED', 'REJECTED'].includes(o.status))
+        && (!q.market || o.market === q.market) && (!q.side || o.side === q.side) && this.inRange(o.createdAt, q)
+        && (q.before === undefined || o.id < q.before))
       .sort((a, b) => (a.id < b.id ? 1 : -1))
       .slice(0, q.limit);
   }
 
-  async myTrades(userId: string, q: { market: string | undefined; before: bigint | undefined; limit: number }): Promise<TradeRow[]> {
-    const epoch = new Date(1_700_000_000_000);
+  async myTrades(userId: string, q: HistoryFilter & { before: bigint | undefined; limit: number }): Promise<TradeRow[]> {
     return [...this.engine.store.trades.values()]
       .map((t): TradeRow => ({
-        engineSeq: t.engineSeq as bigint, createdAt: epoch, market: t.market as string, price: t.price as bigint, quantity: t.quantity as bigint,
+        engineSeq: t.engineSeq as bigint, createdAt: new Date(t.at as number), market: t.market as string, price: t.price as bigint, quantity: t.quantity as bigint,
         makerOrderId: t.makerOrderId, takerOrderId: t.takerOrderId, makerUserId: t.makerUserId, takerUserId: t.takerUserId,
         takerSide: t.takerSide as string, makerFee: t.makerFee, takerFee: t.takerFee,
       }))
       .filter((t) => (t.makerUserId === userId || t.takerUserId === userId) && (!q.market || t.market === q.market)
+        && this.inRange(t.createdAt, q)
+        && (!q.side || (t.takerUserId === userId ? t.takerSide === q.side : t.takerSide !== q.side))
         && (q.before === undefined || t.engineSeq < q.before))
       .sort((a, b) => (a.engineSeq < b.engineSeq ? 1 : -1))
       .slice(0, q.limit);
@@ -132,7 +137,7 @@ export class MemoryWalletRepo implements WalletRepo {
   readonly assets = new Set(['USDT', 'SOL']);
   readonly depositRows: MoneyMove[] = [];
   readonly withdrawalRows: MoneyMove[] = [];
-  readonly audits: Array<{ actorId: string; action: string; meta: Record<string, unknown> }> = [];
+  readonly audits: Array<{ actorId: string; action: string; meta: Record<string, unknown>; id: string; createdAt: Date }> = [];
   private tick = 0;
 
   constructor(private readonly engine: InProcessEngine) {}
@@ -181,5 +186,16 @@ export class MemoryWalletRepo implements WalletRepo {
     return [...totals].map(([asset, total]) => ({ asset, total })).sort((a, b) => (a.asset < b.asset ? -1 : 1));
   }
 
-  async audit(entry: { actorId: string; action: string; meta: Record<string, unknown> }): Promise<void> { this.audits.push(entry); }
+  async audit(entry: { actorId: string; action: string; meta: Record<string, unknown> }): Promise<void> {
+    this.tick += 1;
+    this.audits.push({ ...entry, id: `audit-${this.audits.length + 1}`, createdAt: new Date(1_700_000_000_000 + this.tick * 1000) });
+  }
+
+  async withdrawalQueue(status: WithdrawalStatus, limit: number): Promise<QueuedWithdrawal[]> {
+    return this.withdrawalRows.filter((w) => w.status === status).slice(0, limit).map((w) => ({ ...w, email: `${w.userId.slice(0, 4)}@example.test` }));
+  }
+
+  async recentAudit(limit: number): Promise<AuditRow[]> {
+    return [...this.audits].reverse().slice(0, limit).map((a) => ({ id: a.id, actorId: a.actorId, action: a.action, meta: a.meta, createdAt: a.createdAt }));
+  }
 }

@@ -127,7 +127,6 @@ export class MemoryStore implements ProjectionStore {
           if (!this.orders.has(op.id)) {
             const fields: Record<string, unknown> = { ...op };
             delete fields.kind;
-            delete fields.at;
             this.orders.set(op.id, { ...fields, id: op.id, userId: op.userId, engineSeq: op.engineSeq, status: 'NEW', filledQuantity: 0n, rejectReason: null });
           }
           break;

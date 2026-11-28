@@ -37,5 +37,11 @@ export const historyItem = z.object({
   type: z.enum(['DEPOSIT', 'WITHDRAWAL']), id: z.string().uuid(), asset: z.string(), amount: money,
   status: z.string(), createdAt: z.string().datetime(),
 });
+export const queueQuery = z.object({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'COMPLETED']).default('PENDING'), limit: z.coerce.number().int().min(1).max(200).default(100) }).strict();
+export const auditQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }).strict();
+export const queuedWithdrawal = z.object({
+  id: z.string().uuid(), userId: z.string(), email: z.string().nullable(), asset: z.string(), amount: money, status: z.string(), createdAt: z.string().datetime(),
+});
+export const auditEntry = z.object({ id: z.string(), actorId: z.string().nullable(), action: z.string(), meta: z.unknown(), createdAt: z.string().datetime() });
 export const feesResponse = z.object({ fees: z.array(z.object({ asset: z.string(), total: money })) });
 export const adminResult = z.object({ ok: z.literal(true), pending: z.boolean() });

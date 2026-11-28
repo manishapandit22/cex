@@ -155,7 +155,7 @@ describe('admin access and auditing', () => {
     ['POST', `/api/v1/admin/markets/${SOL}/halt`], ['POST', `/api/v1/admin/markets/${SOL}/resume`],
     ['POST', '/api/v1/admin/withdrawals/00000000-0000-4000-8000-000000000000/approve'],
     ['POST', '/api/v1/admin/withdrawals/00000000-0000-4000-8000-000000000000/reject'],
-    ['GET', '/api/v1/admin/fees'],
+    ['GET', '/api/v1/admin/fees'], ['GET', '/api/v1/admin/withdrawals'], ['GET', '/api/v1/admin/audit'],
   ];
 
   it('answers 403 to a signed-in non-admin and 401 to nobody on every admin route', async () => {
@@ -214,6 +214,38 @@ describe('admin access and auditing', () => {
 
     await admin('POST', `/api/v1/admin/markets/${SOL}/resume`);
     expect((await order(ALICE, 'BUY', '100', '1')).statusCode).toBe(201);
+  });
+});
+
+describe('admin lists', () => {
+  it('shows the pending withdrawals oldest first with the user, and the audit log newest first', async () => {
+    await deposit(ALICE, 'USDT', '900');
+    await deposit(BOB, 'USDT', '900');
+    const first = (await withdraw(ALICE, 'USDT', '10')).json().withdrawalId as string;
+    const second = (await withdraw(BOB, 'USDT', '20')).json().withdrawalId as string;
+    await withdraw(ALICE, 'USDT', '30');
+
+    const queue = (await admin('GET', '/api/v1/admin/withdrawals')).json().withdrawals as Array<{ id: string; userId: string; email: string; amount: string; status: string }>;
+    expect(queue.map((w) => w.amount)).toEqual([amt('10'), amt('20'), amt('30')]);
+    expect(queue[0]).toMatchObject({ id: first, userId: ALICE, status: 'PENDING', email: expect.stringContaining('@') });
+
+    await admin('POST', `/api/v1/admin/withdrawals/${first}/approve`);
+    await admin('POST', `/api/v1/admin/withdrawals/${second}/reject`);
+    expect(((await admin('GET', '/api/v1/admin/withdrawals')).json().withdrawals as unknown[])).toHaveLength(1);
+    const done = (await admin('GET', '/api/v1/admin/withdrawals?status=COMPLETED')).json().withdrawals as Array<{ id: string }>;
+    expect(done.map((w) => w.id)).toEqual([first]);
+    expect(((await admin('GET', '/api/v1/admin/withdrawals?limit=1&status=REJECTED')).json().withdrawals as unknown[])).toHaveLength(1);
+
+    const audit = (await admin('GET', '/api/v1/admin/audit?limit=5')).json().entries as Array<{ action: string; actorId: string; meta: { before: unknown }; createdAt: string }>;
+    expect(audit.map((e) => e.action)).toEqual(['ADMIN_WITHDRAWAL_REJECT', 'ADMIN_WITHDRAWAL_APPROVE']);
+    expect(audit[0]).toMatchObject({ actorId: ADMIN, meta: { before: { status: 'PENDING' } } });
+    expect(new Date(audit[0]!.createdAt).getTime()).toBeGreaterThan(new Date(audit[1]!.createdAt).getTime());
+  });
+
+  it('refuses bad query values', async () => {
+    expect((await admin('GET', '/api/v1/admin/withdrawals?status=NOPE')).statusCode).toBe(400);
+    expect((await admin('GET', '/api/v1/admin/withdrawals?limit=201')).statusCode).toBe(400);
+    expect((await admin('GET', '/api/v1/admin/audit?limit=0')).statusCode).toBe(400);
   });
 });
 
