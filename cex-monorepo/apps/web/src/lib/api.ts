@@ -1,5 +1,5 @@
 import type {
-  ApiErrorBody, BalanceDto, MarketDto, MoveFundsResponse, OrderDto, PlaceOrderRequest, PlaceOrderResponse, TradeDto, WalletHistoryItem,
+  ApiErrorBody, BalanceDto, KlineDto, MarketDto, PublicTradeDto, MoveFundsResponse, OrderDto, PlaceOrderRequest, PlaceOrderResponse, TradeDto, WalletHistoryItem,
 } from '@cex/types';
 
 export class ApiError extends Error {
@@ -159,6 +159,10 @@ export class ApiClient {
     return this.request('/trades/mine', { query });
   }
   balances(): Promise<{ balances: BalanceDto[] }> { return this.request('/balances'); }
+
+  // ----- public market data -----
+  klines(market: string, interval: string, limit = 500): Promise<{ klines: KlineDto[] }> { return this.request('/klines', { auth: false, query: { market, interval, limit } }); }
+  recentTrades(market: string, limit = 50): Promise<{ trades: PublicTradeDto[] }> { return this.request('/trades', { auth: false, query: { market, limit } }); }
 
   // ----- wallet -----
   deposit(asset: string, amount: string): Promise<MoveFundsResponse> { return this.request('/wallet/deposit', { method: 'POST', body: { asset, amount } }); }

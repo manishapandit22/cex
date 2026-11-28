@@ -125,3 +125,12 @@ export function parseInputToScaled(text: string): bigint | null {
 export function toInputText(value: bigint): string {
   return fromScaled(value);
 }
+
+/** `part` as a share of `whole`, as a CSS width such as "37%" (whole numbers, 0 to 100). For bars only. */
+export function barWidth(part: Scaled, whole: Scaled): string {
+  const p = toBig(part);
+  const w = toBig(whole);
+  if (p === null || w === null || w <= 0n || p <= 0n) return '0%';
+  const share = (p * 100n) / w;
+  return `${(share > 100n ? 100n : share).toString()}%`;
+}

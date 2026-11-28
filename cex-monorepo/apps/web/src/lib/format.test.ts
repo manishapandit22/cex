@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  changeBps, decimalsForStep, formatAmount, formatCompact, formatPct, formatPrice, formatQty, parseInputToScaled, toInputText,
+  barWidth, changeBps, decimalsForStep, formatAmount, formatCompact, formatPct, formatPrice, formatQty, parseInputToScaled, toInputText,
 } from './format';
 
 const TICK = '1000000'; // 0.01
@@ -124,5 +124,18 @@ describe('parseInputToScaled', () => {
     for (const text of ['1', '0.5', '123.456', '0.00000001', '1000000']) {
       expect(toInputText(parseInputToScaled(text)!)).toBe(text);
     }
+  });
+});
+
+describe('barWidth', () => {
+  it('gives whole-percent widths from BigInt, clamped to 0..100', () => {
+    expect(barWidth('50', '200')).toBe('25%');
+    expect(barWidth('200', '200')).toBe('100%');
+    expect(barWidth('999', '200')).toBe('100%');
+    expect(barWidth('1', '200')).toBe('0%');
+    expect(barWidth('0', '200')).toBe('0%');
+    expect(barWidth('5', '0')).toBe('0%');
+    expect(barWidth(null, '10')).toBe('0%');
+    expect(barWidth('9007199254740993', '18014398509481986')).toBe('50%');
   });
 });

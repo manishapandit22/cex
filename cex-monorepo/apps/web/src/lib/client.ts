@@ -1,3 +1,4 @@
+import { useConnection } from '@/stores/connection';
 import { ApiClient } from './api';
 import { WsClient } from './ws';
 
@@ -19,6 +20,7 @@ export function ws(): WsClient {
   socket ??= new WsClient({
     url: `${WS_URL}/ws`,
     getToken: () => api.getAccessToken(),
+    onStatusChange: (status) => useConnection.getState().set({ status, stale: false }),
     onAuthError: () => {
       // The access token expired mid-connection: get a new one, then tell the socket.
       void api.refresh().then((ok) => { if (ok) socket?.reauth(); });
