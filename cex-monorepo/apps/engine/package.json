@@ -8,11 +8,13 @@
     "start": "tsx --env-file=../../.env src/main.ts",
     "engine:verify": "tsx --env-file=../../.env src/cli.ts verify",
     "engine:snapshot-now": "tsx --env-file=../../.env src/cli.ts snapshot-now",
-    "fuzz": "tsx src/fuzz/cli.ts"
+    "fuzz": "tsx src/fuzz/cli.ts",
+    "backup": "node dist/backup-cli.js"
   },
   "dependencies": {
     "@cex/config": "0.1.0",
     "@cex/logger": "0.1.0",
+    "@cex/metrics": "0.1.0",
     "@cex/money": "0.1.0",
     "@cex/types": "0.1.0",
     "ioredis": "^5.4.2"

@@ -152,7 +152,10 @@ export class DbWorker {
     this.metrics.lastBatchSize = entries.length;
     this.metrics.eventsTotal += entries.length;
     const last = good.at(-1)?.event;
-    if (last) this.metrics.lagSeconds = Math.max(0, (this.now() - last.ts) / 1000);
+    if (last) {
+      this.metrics.lagSeconds = Math.max(0, (this.now() - last.ts) / 1000);
+      this.metrics.lastEngineSeq = Math.max(this.metrics.lastEngineSeq, Number(last.engineSeq));
+    }
   }
 
   private async processSingly(entry: { id: string; event: Event; raw: string }): Promise<void> {

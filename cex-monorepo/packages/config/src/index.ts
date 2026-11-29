@@ -15,6 +15,9 @@ export const configSchema = z.object({
   // Section 6.1 limits. The defaults are the specified ones; raise them only to load-test from few addresses.
   RATE_LIMIT_IP_PER_SEC: z.coerce.number().int().positive().default(100),
   RATE_LIMIT_ORDERS_PER_SEC: z.coerce.number().int().positive().default(20),
+  // Set to true only when the gateway is reachable solely through a reverse proxy that sets X-Forwarded-For to the
+  // client's address (the Nginx in docker-compose.yml does). Otherwise a client could claim any address it likes.
+  TRUST_PROXY: booleanString.default('false'),
 });
 
 export type Config = z.infer<typeof configSchema>;

@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+#
+# NOT YET BUILT (no Docker daemon was available).
+#
+# The one-shot job that brings the database schema up to date before the apps start (prisma migrate deploy).
+# It can also seed, once, on a new install:
+#   docker compose run --rm migrate npx tsx packages/db/prisma/seed.ts
+ARG NODE_IMAGE=node:22-bookworm-slim
+FROM ${NODE_IMAGE}
+ENV NODE_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/api-gateway/package.json apps/api-gateway/
+COPY apps/db-worker/package.json apps/db-worker/
+COPY apps/engine/package.json apps/engine/
+COPY apps/market-data/package.json apps/market-data/
+COPY apps/web/package.json apps/web/
+COPY apps/ws-server/package.json apps/ws-server/
+COPY packages/config/package.json packages/config/
+COPY packages/db/package.json packages/db/
+COPY packages/logger/package.json packages/logger/
+COPY packages/metrics/package.json packages/metrics/
+COPY packages/money/package.json packages/money/
+COPY packages/types/package.json packages/types/
+# The Prisma CLI is a development dependency of the db package; the root brings tsx for the seed script.
+RUN NODE_ENV=development npm ci --ignore-scripts -w @cex/db --include-workspace-root
+COPY packages/db packages/db
+RUN npx prisma generate --schema packages/db/prisma/schema.prisma && chown -R node:node /repo
+USER node
+CMD ["npx", "prisma", "migrate", "deploy", "--schema", "packages/db/prisma/schema.prisma"]

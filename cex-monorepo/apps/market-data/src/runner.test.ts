@@ -3,6 +3,7 @@ import type { Redis } from 'ioredis';
 import { CHAN, GROUP, KEY, STREAM, STREAM_FIELD, type Event } from '@cex/types';
 import { SYMBOL } from '../../engine/src/test-utils/harness.js';
 import { MarketData } from './market-data.js';
+import { Registry } from '@cex/metrics';
 import { MarketDataRunner } from './runner.js';
 
 type Entry = [string, string[]];
@@ -87,5 +88,24 @@ describe('MarketDataRunner', () => {
     await runner.pollOnce(1);
     expect(fake.log).toContain('ack:1-0,2-0');
     expect(fake.log).toContain(`publish:${CHAN.trade(SYMBOL)}`);
+  });
+
+  it('reports events consumed, how far behind it is, and how old its last checkpoint is', async () => {
+    const fake = new FakeRedis([entry('1-0', tradeEvent(1, 1_700_000_000_000)), entry('2-0', tradeEvent(2, 1_700_000_001_000))]);
+    let clock = 1_700_000_003_000;
+    const registry = new Registry();
+    const runner = new MarketDataRunner(asRedis(fake), new MarketData(), { now: () => clock, checkpointEveryMs: 0, registry });
+    const value = (name: string): string | undefined => new RegExp(`^${name} (\\S+)$`, 'm').exec(registry.render())?.[1];
+    expect(value('md_events_total')).toBe('0');
+    expect(value('md_lag_seconds')).toBe('0'); // nothing consumed yet is not "behind"
+    await runner.init();
+    await runner.pollOnce(1);
+    expect(value('md_events_total')).toBe('2');
+    expect(value('md_lag_seconds')).toBe('2'); // the newest event is two seconds old
+    expect(value('md_last_engine_seq')).toBe('2');
+    expect(value('md_checkpoint_age_seconds')).toBe('0');
+    clock += 5_000;
+    expect(value('md_lag_seconds')).toBe('7');
+    expect(value('md_checkpoint_age_seconds')).toBe('5');
   });
 });

@@ -164,3 +164,34 @@ export async function runReconciliation(options: RunOptions): Promise<RunResult>
   }
   return { report: report as ReconcileReport, readings: attempts, clearedByLaterReading: false };
 }
+
+/**
+ * The result as Prometheus text, for node_exporter's textfile collector. `reconcile_ok` is 1 only when the last run
+ * found zero drift; `reconcile_last_run_timestamp_seconds` lets an alert fire when the job has stopped running.
+ */
+export function reconcileMetricsText(result: Pick<RunResult, 'report' | 'readings'> | null, nowSeconds: number): string {
+  const lines = [
+    '# HELP reconcile_ok 1 if the last reconciliation found zero drift and every asset adds up, else 0.',
+    '# TYPE reconcile_ok gauge',
+    `reconcile_ok ${result?.report.ok ? 1 : 0}`,
+    '# HELP reconcile_last_run_timestamp_seconds When the last reconciliation finished (whether or not it passed).',
+    '# TYPE reconcile_last_run_timestamp_seconds gauge',
+    `reconcile_last_run_timestamp_seconds ${nowSeconds}`,
+    '# HELP reconcile_could_not_run 1 if the last attempt failed before it could compare anything (database or engine data unreachable).',
+    '# TYPE reconcile_could_not_run gauge',
+    `reconcile_could_not_run ${result === null ? 1 : 0}`,
+  ];
+  if (result) {
+    lines.push(
+      '# HELP reconcile_drift_balances Balances that differ between the engine and Postgres on the last reading.',
+      '# TYPE reconcile_drift_balances gauge', `reconcile_drift_balances ${result.report.drift.length}`,
+      '# HELP reconcile_fee_drift_assets Assets whose collected fees differ between the engine and Postgres.',
+      '# TYPE reconcile_fee_drift_assets gauge', `reconcile_fee_drift_assets ${result.report.feeDrift.length}`,
+      '# HELP reconcile_unbalanced_assets Assets whose totals do not add up, in the engine or in Postgres.',
+      '# TYPE reconcile_unbalanced_assets gauge', `reconcile_unbalanced_assets ${result.report.assets.filter((a) => !a.engineOk || !a.dbOk).length}`,
+      '# HELP reconcile_readings Readings taken in the last run.',
+      '# TYPE reconcile_readings gauge', `reconcile_readings ${result.readings}`,
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}

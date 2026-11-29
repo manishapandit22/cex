@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+#
+# NOT YET BUILT (no Docker daemon was available). The standalone server it runs was built and started from a relocated
+# copy of its output, which is the same layout this image uses, and it served pages and static files correctly.
+#
+# The Next.js app as a self-contained server (output: 'standalone'). NEXT_PUBLIC_* values are fixed when the app is
+# built, so pass the public addresses as build arguments:
+#   docker build -f deploy/Dockerfile.web \
+#     --build-arg NEXT_PUBLIC_API_URL=https://exchange.example.com/api/v1 \
+#     --build-arg NEXT_PUBLIC_WS_URL=wss://exchange.example.com/ws -t cex-web .
+ARG NODE_IMAGE=node:22-bookworm-slim
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/api-gateway/package.json apps/api-gateway/
+COPY apps/db-worker/package.json apps/db-worker/
+COPY apps/engine/package.json apps/engine/
+COPY apps/market-data/package.json apps/market-data/
+COPY apps/web/package.json apps/web/
+COPY apps/ws-server/package.json apps/ws-server/
+COPY packages/config/package.json packages/config/
+COPY packages/db/package.json packages/db/
+COPY packages/logger/package.json packages/logger/
+COPY packages/metrics/package.json packages/metrics/
+COPY packages/money/package.json packages/money/
+COPY packages/types/package.json packages/types/
+RUN npm ci --ignore-scripts
+COPY tsconfig.base.json ./
+COPY packages/types packages/types
+COPY packages/money packages/money
+COPY apps/web apps/web
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_WS_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL NEXT_TELEMETRY_DISABLED=1
+RUN npm run build -w @cex/types -w @cex/money && npm run build -w @cex/web
+
+FROM ${NODE_IMAGE} AS runtime
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+WORKDIR /app
+COPY --from=build --chown=node:node /repo/apps/web/.next/standalone ./
+COPY --from=build --chown=node:node /repo/apps/web/.next/static ./apps/web/.next/static
+USER node
+EXPOSE 3000
+CMD ["node", "apps/web/server.js"]

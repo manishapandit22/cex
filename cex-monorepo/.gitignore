@@ -9,3 +9,5 @@ coverage/
 data/
 *.tsbuildinfo
 load/users.json
+.env.production
+deploy/certs/

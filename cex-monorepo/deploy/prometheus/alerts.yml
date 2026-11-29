@@ -1,0 +1,106 @@
+# Alert rules. The five the plan asks for are first; the rest catch problems that would otherwise be found by users.
+# NOT YET RUN against a live Prometheus: check them with promtool when available:
+#   promtool check rules deploy/prometheus/alerts.yml
+groups:
+  - name: required
+    rules:
+      - alert: DbWorkerLagging
+        # Two views of the same thing. Seconds: how old the newest event it projected was when it projected it (only
+        # updates while events flow). Events: how far its last processed sequence trails the engine's, which is zero when
+        # caught up and grows when it is stuck, even with no traffic to refresh the first.
+        expr: dbw_lag_seconds > 5 or (engine_seq - on() dbw_last_engine_seq) > 1000
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The DB worker is behind the engine
+          description: Postgres, and so balances and history in the API, are stale. Lag is {{ $value }}.
+
+      - alert: EngineDown
+        expr: up{job="engine"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: The engine is not answering its metrics port
+          description: No orders are being matched. Check the container, then its logs; recovery replays the journal on start.
+
+      - alert: EngineInvariantFailure
+        # Any increase is an emergency: the engine stops itself when a runtime check fails.
+        expr: increase(engine_invariant_failures_total[10m]) > 0 or engine_invariant_failures_total > 0
+        labels: { severity: critical }
+        annotations:
+          summary: The engine found a broken invariant and stopped
+          description: State no longer adds up. Do not restart it blindly; follow the invariant-failure section of the runbook.
+
+      - alert: ReconciliationFailing
+        # Not ok, could not run, or has not run in over 26 hours (a daily job that has quietly stopped).
+        expr: reconcile_ok == 0 or reconcile_could_not_run == 1 or (time() - reconcile_last_run_timestamp_seconds) > 26 * 3600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: The engine and Postgres disagree, or the check is not running
+          description: reconcile_ok={{ $value }}. See the reconciliation section of the runbook.
+
+      - alert: EngineVolumeAlmostFull
+        expr: 1 - (node_filesystem_avail_bytes{mountpoint="/rootfs/engine-data"} / node_filesystem_size_bytes{mountpoint="/rootfs/engine-data"}) > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The disk holding the engine journal is over 80% full
+          description: The journal and snapshots live here. If it fills, the engine cannot journal and will stop. Usage is {{ $value | humanizePercentage }}.
+
+  - name: service-health
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"api-gateway|db-worker|market-data|ws-server"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.job }} is down" }
+
+      - alert: GatewayServerErrors
+        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: More than 2% of API requests are failing with 5xx, description: "Error rate is {{ $value | humanizePercentage }}." }
+
+      - alert: GatewaySlow
+        expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{route=~"/api/v1/order.*"}[5m])) by (le)) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: p99 latency of order requests is over 500 ms, description: "p99 is {{ $value }} s." }
+
+      - alert: EngineQueueBacklog
+        expr: engine_queue_depth > 10000
+        for: 2m
+        labels: { severity: warning }
+        annotations: { summary: Commands are queueing faster than the engine matches them, description: "{{ $value }} waiting; the gateway refuses new orders (503) at MAX_QUEUE_LEN." }
+
+      - alert: EngineProcessingSlow
+        expr: histogram_quantile(0.99, sum(rate(engine_command_latency_seconds_bucket[5m])) by (le)) > 0.01
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: p99 time to process one command is over 10 ms }
+
+      - alert: DeadEventsAppearing
+        expr: increase(dbw_dead_events_total[15m]) > 0
+        labels: { severity: warning }
+        annotations: { summary: The DB worker gave up on an event and moved it to engine.events.dead, description: "Look at the stream; a poison event is a bug." }
+
+      - alert: MarketDataBehind
+        expr: (engine_seq - on() md_last_engine_seq) > 1000
+        for: 1m
+        labels: { severity: warning }
+        annotations: { summary: Market data is behind the engine, description: "Depth, tickers and candles are stale." }
+
+  - name: backups
+    rules:
+      - alert: EngineBackupStale
+        expr: (time() - backup_last_success_timestamp_seconds{kind="engine"}) > 3600
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: No successful engine backup in over an hour, description: They run every 15 minutes. }
+
+      - alert: DatabaseBackupStale
+        expr: (time() - backup_last_success_timestamp_seconds{kind="postgres"}) > 26 * 3600
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: No successful database dump in over 26 hours }

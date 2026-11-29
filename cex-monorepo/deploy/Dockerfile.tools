@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+#
+# NOT YET BUILT (no Docker daemon was available).
+#
+# The operator's toolbox: the repository with all dependencies and tsx, so scripts written in TypeScript can run
+# (scripts/reconcile.ts reads the engine's data and Postgres). It is bigger than the service images on purpose and
+# runs nothing public. Used by the `reconcile` service; also handy for a one-off:
+#   docker compose run --rm reconcile npx tsx scripts/reconcile.ts
+ARG NODE_IMAGE=node:22-bookworm-slim
+FROM ${NODE_IMAGE}
+ENV NODE_ENV=development
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/api-gateway/package.json apps/api-gateway/
+COPY apps/db-worker/package.json apps/db-worker/
+COPY apps/engine/package.json apps/engine/
+COPY apps/market-data/package.json apps/market-data/
+COPY apps/web/package.json apps/web/
+COPY apps/ws-server/package.json apps/ws-server/
+COPY packages/config/package.json packages/config/
+COPY packages/db/package.json packages/db/
+COPY packages/logger/package.json packages/logger/
+COPY packages/metrics/package.json packages/metrics/
+COPY packages/money/package.json packages/money/
+COPY packages/types/package.json packages/types/
+RUN npm ci --ignore-scripts
+COPY tsconfig.base.json tsconfig.json ./
+COPY packages packages
+COPY apps/engine apps/engine
+COPY apps/db-worker apps/db-worker
+COPY scripts scripts
+RUN npx prisma generate --schema packages/db/prisma/schema.prisma \
+ && npm run build -w @cex/types -w @cex/money -w @cex/config -w @cex/logger -w @cex/metrics -w @cex/db \
+ && chown -R node:node /repo
+USER node
+CMD ["sleep", "infinity"]

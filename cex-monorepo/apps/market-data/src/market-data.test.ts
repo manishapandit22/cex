@@ -256,3 +256,41 @@ describe('depth against the real engine', () => {
     expect(sorted(lateAsks, false)).toEqual(expected.asks);
   }, 120_000);
 });
+
+describe('seeding market data from the engine\'s books (after a restore)', () => {
+  it('gives depth that equals the engine\'s own books, and carries on from the restore point', () => {
+    const { state, events } = simulate(41, 6000);
+    const books = [...state.markets].map(([market, m]) => {
+      const depth = m.book.depth(1_000_000);
+      const text = (levels: Array<[bigint, bigint]>): Array<[string, string]> => levels.map(([p, q]) => [p.toString(), q.toString()]);
+      return { market, bids: text(depth.bids), asks: text(depth.asks) };
+    });
+    expect(books[0]!.bids.length + books[0]!.asks.length).toBeGreaterThan(5);
+
+    const md = MarketData.restore(MarketData.checkpointFromBooks(books, state.seq), { depthLevels: 1_000_000 });
+    expect(md.lastSeq).toBe(state.seq);
+    const [bookOut] = md.tick(BASE + 1e9); // nothing pending: no frame yet
+    expect(bookOut).toBeUndefined();
+
+    // A change after the restore point is applied on top of the seeded book, and events from before it are ignored.
+    const market = books[0]!.market;
+    const bestBid = books[0]!.bids[0]!;
+    const next = Number(state.seq) + 1;
+    const stale = events.find((e) => e.type === 'DEPTH_DELTA')!; // an old event, from before the restore point
+    expect(md.handle([stale], BASE)).toEqual([]);
+    md.handle([ev(next, 'DEPTH_DELTA', { market, side: 'BUY', price: bestBid[0], quantity: '0' })], BASE);
+    const out = md.tick(BASE + 1000);
+    const snapshot = stored<DepthSnapshot>(out, KEY.depth(market))!;
+    expect(snapshot.bids[0]).toEqual(books[0]!.bids[1]); // the best bid was removed; the next one is now first
+    expect(snapshot.bids).toHaveLength(books[0]!.bids.length - 1);
+    expect(snapshot.asks).toEqual(books[0]!.asks);
+  });
+
+  it('starts everything else empty rather than inventing it', () => {
+    const md = MarketData.restore(MarketData.checkpointFromBooks([{ market: SYMBOL, bids: [['100', '5']], asks: [['101', '4']] }], 77n));
+    expect(md.tick(BASE + 10_000_000)).toEqual([]); // no ticker without a trade
+    expect(md.checkpoint().markets[SYMBOL]!.stats).toEqual({ last: null, buckets: [] });
+    expect(md.checkpoint().markets[SYMBOL]!.candles).toEqual([]);
+    expect(md.checkpoint().lastEngineSeq).toBe('77');
+  });
+});

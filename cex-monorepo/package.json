@@ -13,6 +13,8 @@
     "lint": "eslint . --ext .ts,.tsx --max-warnings=0",
     "test": "vitest run",
     "load:users": "tsx --env-file=.env scripts/load-users.ts",
+    "projection:catch-up": "tsx --env-file=.env scripts/project-catch-up.ts",
+    "seed:market-data": "tsx --env-file=.env scripts/seed-market-data.ts",
     "reconcile": "tsx --env-file=.env scripts/reconcile.ts",
     "coverage": "vitest run --coverage --project @cex/engine --project @cex/money --project @cex/api-gateway --exclude \"**/*.bench.test.ts\" --exclude \"**/*.integration.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",

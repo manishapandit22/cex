@@ -1,4 +1,5 @@
 import type { Redis } from 'ioredis';
+import type { Counter, Gauge, Registry } from '@cex/metrics';
 import { GROUP, KEY, STREAM, STREAM_FIELD, type Event } from '@cex/types';
 import { MarketData, type Checkpoint, type MarketDataOptions, type Publication } from './market-data.js';
 
@@ -17,6 +18,8 @@ export interface RunnerOptions {
   checkpointEveryMs?: number;
   now?: () => number;
   logger?: RunnerLogger;
+  /** Where to report Prometheus metrics. Without one nothing is measured. */
+  registry?: Registry;
 }
 
 interface SavedCheckpoint { streamId: string; state: Checkpoint; }
@@ -65,6 +68,10 @@ export class MarketDataRunner {
   private lastStreamId: string | null = null;
   private lastCheckpointAt = 0;
   private lastCheckpointedSeq = -1n;
+  private readonly eventsTotal: Counter | undefined;
+  private readonly lag: Gauge | undefined;
+  private lastEventTs = 0;
+  private checkpointedAt = 0;
 
   constructor(private readonly redis: Redis, readonly md: MarketData, options: RunnerOptions = {}) {
     this.consumer = options.consumer ?? 'md-1';
@@ -73,6 +80,14 @@ export class MarketDataRunner {
     this.checkpointEveryMs = options.checkpointEveryMs ?? 5000;
     this.now = options.now ?? Date.now;
     this.log = options.logger ?? silent;
+    const registry = options.registry;
+    if (registry) {
+      this.eventsTotal = registry.counter('md_events_total', 'Engine events consumed.');
+      this.lag = registry.gauge('md_lag_seconds', 'How far behind the engine market data is: now minus the time of the last event it applied.');
+      this.lag.collect(() => (this.lastEventTs === 0 ? 0 : Math.max(0, (this.now() - this.lastEventTs) / 1000)));
+      registry.gauge('md_last_engine_seq', 'Engine sequence of the last event applied.').collect(() => Number(this.md.lastSeq));
+      registry.gauge('md_checkpoint_age_seconds', 'Seconds since the state was last saved to Redis.').collect(() => (this.checkpointedAt === 0 ? 0 : (this.now() - this.checkpointedAt) / 1000));
+    }
   }
 
   /** Builds MarketData from the saved checkpoint, if any. Pair with `init({ resumeFrom })`. */
@@ -153,6 +168,9 @@ export class MarketDataRunner {
     }
     const now = this.now();
     await this.write([...this.md.handle(events, now), ...this.md.tick(now)]);
+    this.eventsTotal?.inc({}, events.length);
+    const newest = events.at(-1);
+    if (newest) this.lastEventTs = newest.ts;
     await this.redis.xack(STREAM.EVENTS, GROUP.MD, ...entries.map(([id]) => id));
     this.lastStreamId = entries.at(-1)![0];
   }
@@ -176,6 +194,7 @@ export class MarketDataRunner {
     const saved: SavedCheckpoint = { streamId: this.lastStreamId, state: this.md.checkpoint() };
     await this.redis.set(KEY.mdCheckpoint, JSON.stringify(saved));
     this.lastCheckpointAt = now;
+    this.checkpointedAt = now;
     this.lastCheckpointedSeq = this.md.lastSeq;
   }
 }

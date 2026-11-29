@@ -1,6 +1,7 @@
 import { Redis } from 'ioredis';
 import { loadConfig } from '@cex/config';
 import { createLogger } from '@cex/logger';
+import { Registry, registerProcessMetrics, serveMetrics } from '@cex/metrics';
 import { Persistence } from './persistence/index.js';
 import { EngineRunner } from './runner/index.js';
 
@@ -21,15 +22,21 @@ const { persistence, state, report } = await Persistence.open({
   logger: log,
 });
 log.info({ ...report }, 'Engine state recovered');
-const runner = new EngineRunner(redis, state, { logger: log, persistence });
-
 let stopping = false;
+let failed = false;
+const registry = new Registry();
+registerProcessMetrics(registry);
+const runner = new EngineRunner(redis, state, { logger: log, persistence, registry });
+// Never published outside the private network: Prometheus scrapes it, and the container health check reads /healthz.
+const metricsServer = await serveMetrics(registry, Number(process.env.METRICS_PORT ?? 9101), () => !stopping && !failed);
+
 async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   log.info({ signal }, 'Stopping engine');
   await runner.stop();
   persistence.close();
+  await metricsServer.close();
   await redis.quit();
   process.exit(0);
 }
@@ -38,6 +45,10 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
 await runner.start();
 runner.done.catch(async () => {
+  // Report unhealthy and stay up for a few seconds, so a scrape can see engine_invariant_failures_total before the
+  // process goes. The supervisor restarts it; recovery will refuse to start on state that breaks an invariant.
+  failed = true;
+  await new Promise((resolve) => setTimeout(resolve, 5000));
   await redis.quit();
   process.exit(1);
 });

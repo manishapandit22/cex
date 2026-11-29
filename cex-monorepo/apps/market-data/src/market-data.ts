@@ -199,6 +199,23 @@ export class MarketData {
     return { lastEngineSeq: this.lastEngineSeq.toString(), markets };
   }
 
+  /**
+   * The state market data would have if it had followed an engine whose books look like this, for starting it after the
+   * engine was restored and the Redis streams were reset (the mirror it kept is gone and the events that built it are
+   * not coming back). Each book is a list of `[price, quantity]` levels, scaled integers as decimal strings.
+   *
+   * It restores the order books only. Depth works at once; the 24 hour statistics and the open candles start empty and
+   * fill as trades happen (finished candles are read from Postgres, which is not affected). `lastEngineSeq` is the
+   * engine's sequence at the restore point, so events from before it are ignored and everything after is applied.
+   */
+  static checkpointFromBooks(books: Array<{ market: string; bids: Array<[string, string]>; asks: Array<[string, string]> }>, lastEngineSeq: bigint): Checkpoint {
+    const markets: Checkpoint['markets'] = {};
+    for (const { market, bids, asks } of books) {
+      markets[market] = { book: { bids, asks }, seq: 0, stats: { last: null, buckets: [] }, candles: [] };
+    }
+    return { lastEngineSeq: lastEngineSeq.toString(), markets };
+  }
+
   static restore(checkpoint: Checkpoint, options: MarketDataOptions = {}): MarketData {
     const md = new MarketData(options);
     md.lastEngineSeq = BigInt(checkpoint.lastEngineSeq);

@@ -1,0 +1,31 @@
+# Scrapes every service on the private network. Nothing here is published outside it.
+# NOT YET RUN: validate with promtool when available:  promtool check config deploy/prometheus/prometheus.yml
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+scrape_configs:
+  - job_name: api-gateway
+    static_configs: [{ targets: ['api-gateway:9100'] }]
+  - job_name: engine
+    static_configs: [{ targets: ['engine:9101'] }]
+  - job_name: db-worker
+    static_configs: [{ targets: ['db-worker:9102'] }]
+  - job_name: market-data
+    static_configs: [{ targets: ['market-data:9103'] }]
+  - job_name: ws-server
+    # The WebSocket server serves /metrics on its own port; Nginx forwards only /ws, so it is not reachable from outside.
+    static_configs: [{ targets: ['ws-server:8080'] }]
+  - job_name: node
+    # Disk usage of the engine volume, and the textfile results written by the backup and reconciliation jobs.
+    static_configs: [{ targets: ['node-exporter:9100'] }]
+  - job_name: prometheus
+    static_configs: [{ targets: ['localhost:9090'] }]

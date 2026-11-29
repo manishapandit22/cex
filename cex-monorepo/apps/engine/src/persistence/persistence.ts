@@ -48,14 +48,14 @@ export interface RecoveryReport {
 const pad = (n: number): string => n.toString().padStart(12, '0');
 const snapshotName = (n: number): string => `snapshot-${pad(n)}.json`;
 
-function parseSnapshotName(name: string): number | null {
+export function parseSnapshotName(name: string): number | null {
   const match = /^snapshot-(\d{12})\.json$/.exec(name);
   return match ? Number(match[1]) : null;
 }
 
-interface SnapshotFile { version: 1; n: number; lastStreamId: string | null; state: StateSnapshot; }
+export interface SnapshotFile { version: 1; n: number; lastStreamId: string | null; state: StateSnapshot; }
 
-function listNumbered(dir: string, parse: (name: string) => number | null): Array<{ n: number; name: string }> {
+export function listNumbered(dir: string, parse: (name: string) => number | null): Array<{ n: number; name: string }> {
   return fs.readdirSync(dir)
     .map((name) => ({ n: parse(name), name }))
     .filter((entry): entry is { n: number; name: string } => entry.n !== null)
@@ -72,7 +72,7 @@ function syncDirectory(dir: string): void {
 }
 
 /** File format: `<crc32 hex of body>\n<json body>`. */
-function readSnapshot(file: string): SnapshotFile | null {
+export function readSnapshot(file: string): SnapshotFile | null {
   try {
     const text = fs.readFileSync(file, 'utf8');
     const newline = text.indexOf('\n');

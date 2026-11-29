@@ -1,0 +1,80 @@
+# syntax=docker/dockerfile:1
+#
+# NOT YET BUILT: no Docker daemon was available where this was written. The compiled output it runs was checked
+# (npm run build, then starting each service reports only missing configuration), but the image build itself has not been tried.
+#
+# One recipe for the Node services (api-gateway, engine, db-worker, market-data, ws-server); they differ only in
+# which app they build. Build from the repository root:
+#   docker build -f deploy/Dockerfile.node --build-arg APP=engine -t cex-engine .
+# Multi-stage: the build stage has the compilers and dev dependencies; the final image has only production
+# dependencies and compiled output, and runs as an unprivileged user.
+ARG NODE_IMAGE=node:22-bookworm-slim
+
+# ---------- dependencies, for building ----------
+FROM ${NODE_IMAGE} AS deps
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/api-gateway/package.json apps/api-gateway/
+COPY apps/db-worker/package.json apps/db-worker/
+COPY apps/engine/package.json apps/engine/
+COPY apps/market-data/package.json apps/market-data/
+COPY apps/web/package.json apps/web/
+COPY apps/ws-server/package.json apps/ws-server/
+COPY packages/config/package.json packages/config/
+COPY packages/db/package.json packages/db/
+COPY packages/logger/package.json packages/logger/
+COPY packages/metrics/package.json packages/metrics/
+COPY packages/money/package.json packages/money/
+COPY packages/types/package.json packages/types/
+# Scripts are skipped: the Prisma client is generated explicitly below, and argon2 ships prebuilt binaries.
+RUN npm ci --ignore-scripts
+
+# ---------- compile ----------
+FROM deps AS build
+ARG APP
+RUN test -n "$APP" || (echo "Pass --build-arg APP=api-gateway, engine, db-worker, market-data or ws-server" && false)
+COPY tsconfig.base.json ./
+COPY packages packages
+COPY apps/${APP} apps/${APP}
+RUN npx prisma generate --schema packages/db/prisma/schema.prisma \
+ && npm run build -w @cex/types -w @cex/money -w @cex/config -w @cex/logger -w @cex/metrics -w @cex/db \
+ && npm run build -w @cex/${APP}
+
+# ---------- what runs ----------
+FROM ${NODE_IMAGE} AS runtime
+ARG APP
+ENV NODE_ENV=production
+# The Prisma query engine needs OpenSSL, which the slim image leaves out.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/api-gateway/package.json apps/api-gateway/
+COPY apps/db-worker/package.json apps/db-worker/
+COPY apps/engine/package.json apps/engine/
+COPY apps/market-data/package.json apps/market-data/
+COPY apps/web/package.json apps/web/
+COPY apps/ws-server/package.json apps/ws-server/
+COPY packages/config/package.json packages/config/
+COPY packages/db/package.json packages/db/
+COPY packages/logger/package.json packages/logger/
+COPY packages/metrics/package.json packages/metrics/
+COPY packages/money/package.json packages/money/
+COPY packages/types/package.json packages/types/
+# Only this app's production dependencies, and the workspace packages it uses.
+RUN npm ci --omit=dev --ignore-scripts -w @cex/${APP} && npm cache clean --force
+COPY --from=build /repo/packages/config/dist packages/config/dist
+COPY --from=build /repo/packages/db/dist packages/db/dist
+COPY --from=build /repo/packages/logger/dist packages/logger/dist
+COPY --from=build /repo/packages/metrics/dist packages/metrics/dist
+COPY --from=build /repo/packages/money/dist packages/money/dist
+COPY --from=build /repo/packages/types/dist packages/types/dist
+COPY --from=build /repo/apps/${APP}/dist apps/${APP}/dist
+# The generated Prisma client (used by the gateway and the DB worker; the others never load it).
+COPY --from=build /repo/node_modules/.prisma node_modules/.prisma
+# The engine data directory (journal and snapshots) is a volume; it must belong to the unprivileged user.
+RUN mkdir -p /data/engine && chown -R node:node /data /repo
+USER node
+ENTRYPOINT ["node"]
+# Each service in docker-compose.yml says which file to run, e.g. command: ["apps/engine/dist/main.js"].
+CMD ["--version"]

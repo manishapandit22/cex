@@ -1,0 +1,16 @@
+# Keep the build context small and keep secrets and local state out of every image layer.
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+coverage
+.git
+.github
+data
+documentation
+load
+.env
+.env.*
+!.env.example
+**/*.log
+**/*.md

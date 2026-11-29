@@ -57,6 +57,15 @@ describe('DbWorker', () => {
     expect(worker.metrics.lastBatchSize).toBeGreaterThan(0);
   });
 
+  it('reports the sequence of the newest event it projected, which with engine_seq gives lag in events', async () => {
+    const fake = new FakeRedis(toEntries(events.slice(0, 50)));
+    const worker = new DbWorker(asRedis(fake), new MemoryStore(), { batchSize: 20 });
+    expect(worker.metrics.render()).toMatch(/^dbw_last_engine_seq 0$/m);
+    while ((await worker.pollOnce(1)) > 0);
+    expect(worker.metrics.lastEngineSeq).toBe(Number(events[49]!.engineSeq));
+    expect(worker.metrics.render()).toContain(`dbw_last_engine_seq ${events[49]!.engineSeq}`);
+  });
+
   it('leaves a batch unacknowledged when the store fails and the database is down', async () => {
     const fake = new FakeRedis(toEntries(events.slice(0, 20)));
     const store: ProjectionStore = {

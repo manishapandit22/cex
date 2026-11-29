@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Ledger } from '../../engine/src/engine/index.js';
 import { simulate } from '../../engine/src/test-utils/simulate.js';
 import { toOperations } from './project.js';
-import { reconcile, runReconciliation, summarise, type DbBalance, type DbFee, type EngineLedger } from './reconcile.js';
+import { reconcile, reconcileMetricsText, runReconciliation, summarise, type DbBalance, type DbFee, type EngineLedger } from './reconcile.js';
 import { MemoryStore } from './store.js';
 
 /** A real engine run, projected the way the DB worker projects it: the two sides, as they would be in production. */
@@ -146,5 +146,39 @@ describe('runReconciliation', () => {
     let taken = 0;
     await runReconciliation({ read: async () => { taken += 1; return { engine: w.engine, engineSeq: w.seq, db: w.db, fees: w.fees }; }, attempts: 0, sleep });
     expect(taken).toBe(1);
+  });
+});
+
+describe('reconcileMetricsText', () => {
+  it('says ok with zero counts after a clean run', async () => {
+    const w = await world(1200);
+    const result = await runReconciliation({ read: async () => ({ engine: w.engine, engineSeq: w.seq, db: w.db, fees: w.fees }), sleep: async () => undefined });
+    const text = reconcileMetricsText(result, 1_700_000_000);
+    expect(text).toMatch(/^reconcile_ok 1$/m);
+    expect(text).toMatch(/^reconcile_could_not_run 0$/m);
+    expect(text).toMatch(/^reconcile_last_run_timestamp_seconds 1700000000$/m);
+    expect(text).toMatch(/^reconcile_drift_balances 0$/m);
+    expect(text).toMatch(/^reconcile_unbalanced_assets 0$/m);
+    expect(text).toMatch(/^reconcile_readings 1$/m);
+  });
+
+  it('says not ok, with counts, after drift', async () => {
+    const w = await world(1200);
+    const db = w.db.map((row, i) => (i < 2 ? { ...row, available: row.available + 1n } : row));
+    const result = await runReconciliation({ read: async () => ({ engine: w.engine, engineSeq: w.seq, db, fees: [] }), attempts: 2, delayMs: 0, sleep: async () => undefined });
+    const text = reconcileMetricsText(result, 5);
+    expect(text).toMatch(/^reconcile_ok 0$/m);
+    expect(text).toMatch(/^reconcile_drift_balances 2$/m);
+    expect(Number(/^reconcile_fee_drift_assets (\d+)$/m.exec(text)![1])).toBeGreaterThan(0); // fees were missing too
+    expect(Number(/^reconcile_unbalanced_assets (\d+)$/m.exec(text)![1])).toBeGreaterThan(0);
+    expect(text).toMatch(/^reconcile_readings 2$/m);
+  });
+
+  it('says it could not run, and is not ok, when nothing could be compared', () => {
+    const text = reconcileMetricsText(null, 9);
+    expect(text).toMatch(/^reconcile_ok 0$/m);
+    expect(text).toMatch(/^reconcile_could_not_run 1$/m);
+    expect(text).not.toMatch(/reconcile_drift_balances/);
+    expect(text.endsWith('\n')).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import { ZodError } from 'zod';
 import { loadConfig, type Config } from '@cex/config';
 import { prisma, type PrismaClient } from '@cex/db';
 import { createLogger } from '@cex/logger';
+import { Registry, registerProcessMetrics, serveMetrics } from '@cex/metrics';
 import { AppError } from './errors/app-error.js';
 import { requireRole } from './middleware/auth.js';
 import { RouteRegistry } from './openapi.js';
@@ -33,6 +34,8 @@ declare module 'fastify' {
     gatewayConfig: Config;
     prisma: PrismaClient;
     redis: Redis;
+    /** Request counts and latency, for the metrics endpoint. */
+    metricsRegistry: Registry;
     /** Present when the trading routes are enabled. Call refresh() after changing a market. */
     marketConfig: MarketConfigCache;
   }
@@ -62,6 +65,9 @@ const SLOW_REQUEST_MS = 200;
 export async function buildApp(config: Config = loadConfig(), dependencies: GatewayDependencies = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: false, bodyLimit: 64 * 1024, genReqId: () => randomUUID(),
+    // Behind Nginx every connection comes from Nginx; this makes request.ip the client's address, which the per-IP
+    // rate limit depends on. Off unless TRUST_PROXY=true (see .env.example).
+    trustProxy: config.TRUST_PROXY === true,
     // Errors the router raises before any route runs (a path parameter that is too long, a URL that cannot be decoded).
     frameworkErrors: (_error, _request, reply) => { void (reply as unknown as FastifyReply).code(400).send({ error: { code: 'BAD_REQUEST', message: 'The request could not be understood.', details: {} } }); },
   });
@@ -83,6 +89,18 @@ export async function buildApp(config: Config = loadConfig(), dependencies: Gate
     if (!(await withinLimit(redis, 'ip', request.ip, config.RATE_LIMIT_IP_PER_SEC ?? DEFAULT_REQUESTS_PER_SECOND_PER_IP, 1000))) {
       throw new AppError('RATE_LIMITED', 429, 'Too many requests from this address.');
     }
+  });
+  // Labelled by the route's template ("/api/v1/order/:orderId"), never the raw URL, so ids cannot make endless series.
+  const metrics = new Registry();
+  const requests = metrics.counter('http_requests_total', 'Requests answered, by method, route and status.');
+  const duration = metrics.histogram('http_request_duration_seconds', 'Time to answer a request, by route.');
+  const engineWaiting = metrics.gauge('gateway_engine_requests_waiting', 'Requests waiting for the engine to reply.');
+  engineWaiting.collect(() => (dependencies.engine as { waiting?: number } | undefined)?.waiting ?? 0);
+  app.decorate('metricsRegistry', metrics);
+  app.addHook('onResponse', async (request, reply) => {
+    const route = request.routeOptions?.url ?? 'unmatched';
+    requests.inc({ method: request.method, route, status: String(reply.statusCode) });
+    duration.observe(reply.elapsedTime / 1000, { route });
   });
   app.addHook('onResponse', async (request, reply) => {
     const fields = { requestId: request.id, method: request.method, url: request.url.split('?')[0] ?? request.url, statusCode: reply.statusCode, ms: Math.round(reply.elapsedTime) };
@@ -168,4 +186,7 @@ if (process.env.NODE_ENV !== 'test') {
   process.on('SIGINT', () => void stop());
   process.on('SIGTERM', () => void stop());
   await app.listen({ host: '0.0.0.0', port: config.API_PORT });
+  // Metrics on their own port, which is never published outside the private network.
+  registerProcessMetrics(app.metricsRegistry);
+  await serveMetrics(app.metricsRegistry, Number(process.env.METRICS_PORT ?? 9100));
 }

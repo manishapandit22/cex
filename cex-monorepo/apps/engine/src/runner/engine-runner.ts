@@ -1,8 +1,10 @@
 import type { ChainableCommander, Redis } from 'ioredis';
 import { GROUP, STREAM } from '@cex/types';
-import { processCommand, type EngineState } from '../engine/index.js';
+import type { Registry } from '@cex/metrics';
+import { checkBook, checkInvariants, processCommand, type EngineState } from '../engine/index.js';
 import { decodeCommand, encode, type StreamEntry } from './codec.js';
 import type { Persistence } from '../persistence/index.js';
+import { EngineMetrics } from './metrics.js';
 import { buildReply } from './reply.js';
 
 export interface RunnerLogger {
@@ -29,6 +31,14 @@ export interface RunnerOptions {
   logger?: RunnerLogger;
   /** Phase 10: journals every command before it is processed and snapshots. Without it the engine is memory-only. */
   persistence?: Persistence;
+  /** Where to report Prometheus metrics. Without one nothing is measured. */
+  registry?: Registry;
+  /**
+   * How often the full invariant sweep (conservation, locks, every book) runs while the engine is idle between
+   * batches. A failure is counted and stops the engine: state that breaks an invariant must not keep matching orders.
+   * 0 turns the sweep off. Default 60 s.
+   */
+  invariantCheckEveryMs?: number;
 }
 
 type ReadResult = [stream: string, entries: StreamEntry[]][] | null;
@@ -54,6 +64,10 @@ export class EngineRunner {
   private readonly now: () => number;
   private readonly log: RunnerLogger;
   private readonly persistence: Persistence | undefined;
+  private readonly metrics: EngineMetrics | undefined;
+  private readonly invariantCheckEveryMs: number;
+  private lastInvariantCheckAt = 0;
+  private lastQueueReadAt = 0;
   private running = false;
   private loop: Promise<void> | null = null;
   private lastAckedId: string | null = null;
@@ -69,6 +83,9 @@ export class EngineRunner {
     this.now = options.now ?? Date.now;
     this.log = options.logger ?? silent;
     this.persistence = options.persistence;
+    this.metrics = options.registry ? new EngineMetrics(options.registry, state, options.persistence ? () => options.persistence!.journaled : undefined) : undefined;
+    this.invariantCheckEveryMs = options.invariantCheckEveryMs ?? 60_000;
+    this.lastInvariantCheckAt = (options.now ?? Date.now)();
   }
 
   /**
@@ -107,6 +124,8 @@ export class EngineRunner {
     const entries = result?.[0]?.[1] ?? [];
     if (entries.length > 0) await this.processBatch(entries, false);
     await this.trimIfDue();
+    await this.observeQueue();
+    this.checkInvariantsIfDue();
     return entries.length;
   }
 
@@ -158,10 +177,41 @@ export class EngineRunner {
     }
   }
 
+  /** Reads engine.commands' length about once a second for the queue-depth gauge. It never blocks processing. */
+  private async observeQueue(): Promise<void> {
+    if (!this.metrics) return;
+    const now = this.now();
+    if (now - this.lastQueueReadAt < 1000) return;
+    this.lastQueueReadAt = now;
+    try {
+      this.metrics.setQueueDepth(await this.redis.xlen(STREAM.COMMANDS));
+    } catch {
+      // A failed read leaves the last value; the next batch will notice a broken connection anyway.
+    }
+  }
+
+  /** The runtime check of Section 3.5's invariants. Synchronous and between batches, so it never sees half a command. */
+  checkInvariantsIfDue(force = false): void {
+    if (this.invariantCheckEveryMs <= 0 && !force) return;
+    const now = this.now();
+    if (!force && now - this.lastInvariantCheckAt < this.invariantCheckEveryMs) return;
+    this.lastInvariantCheckAt = now;
+    try {
+      for (const [symbol, market] of this.state.markets) checkBook(market.book, symbol);
+      checkInvariants(this.state);
+      this.metrics?.checkFinished(true, now);
+    } catch (error) {
+      this.metrics?.checkFinished(false, now);
+      this.log.error({ err: error, seq: this.state.seq.toString() }, 'Invariant check failed; stopping the engine');
+      throw error;
+    }
+  }
+
   private processEntry(multi: ChainableCommander, id: string, fields: string[] | null, recovering: boolean): void {
     const decoded = decodeCommand(fields);
     if (!decoded.ok) {
       this.log.error({ streamId: id, commandId: decoded.commandId, reason: decoded.reason }, 'Dropped malformed command');
+      this.metrics?.command('malformed', null);
       multi.xack(STREAM.COMMANDS, GROUP.ENGINE, id);
       return;
     }
@@ -169,8 +219,10 @@ export class EngineRunner {
     // The journal record is written first and fixes the sequence number and clock this command is given.
     const context = this.persistence?.record(this.state, command, id, this.now())
       ?? { engineSeq: this.state.seq + 1n, now: this.now() };
+    const started = this.metrics ? performance.now() : 0;
     const result = processCommand(this.state, command, context);
     const reply = buildReply(command, result.events, this.state.seq);
+    this.metrics?.command(result.replayed ? 'replayed' : reply.status === 'REJECTED' ? 'rejected' : 'applied', this.metrics ? (performance.now() - started) / 1000 : null);
     // A duplicate sent by a client gets only the reply; its events went out the first time. A pending entry
     // being recovered was never committed, so its events go out now.
     if (!result.replayed || recovering) {

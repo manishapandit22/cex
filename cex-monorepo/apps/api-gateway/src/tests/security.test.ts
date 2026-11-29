@@ -382,6 +382,23 @@ describe('the transport and the error handling', () => {
     expect(blocked).toBe(10);
   });
 
+  it('behind a trusted proxy each forwarded client is counted on its own, not all lumped together under the proxy', async () => {
+    const proxied = await buildApp({ ...config, TRUST_PROXY: true } as Config, {
+      prisma: emptyDatabase as never, redis: new RedisMock() as never, engine, repo: new MemoryTradingRepo(engine), logger: { info: () => undefined, warn: () => undefined },
+    });
+    try {
+      const fromNginx = '172.20.0.2'; // every connection arrives from the proxy's address
+      const hit = (client: string) => proxied.inject({ method: 'GET', url: '/api/v1/markets', remoteAddress: fromNginx, headers: { 'x-forwarded-for': client } });
+      let blockedA = 0;
+      for (let i = 0; i < 105; i += 1) if ((await hit('203.0.113.9')).statusCode === 429) blockedA += 1;
+      expect(blockedA).toBe(5); // client A reached its own limit of 100
+      expect((await hit('198.51.100.7')).statusCode).toBe(200); // client B, through the same proxy, is unaffected
+      expect((await hit('203.0.113.9')).statusCode).toBe(429); // and A is still limited
+    } finally {
+      await proxied.close();
+    }
+  });
+
   it('CORS only allows the configured origin', async () => {
     const allowed = await app.inject({ method: 'OPTIONS', url: '/api/v1/order', headers: { origin: 'http://localhost:3000', 'access-control-request-method': 'POST' } });
     expect(allowed.headers['access-control-allow-origin']).toBe('http://localhost:3000');
